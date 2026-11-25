@@ -104,6 +104,7 @@ async fn register(
         .into_iter()
         .map(|(key, value)| (key.to_string(), serde_json::json!(value)))
         .collect();
+    payload.insert("auth".into(), serde_json::json!(config.auth));
     if development {
         payload.insert("inactivity_timeout".into(), serde_json::json!(0));
     }

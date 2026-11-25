@@ -24,6 +24,8 @@ pub(crate) enum ConfigError {
     },
     #[error("Global configuration file '{}' cannot define services; put services in the project configuration instead", .0.display())]
     GlobalServices(PathBuf),
+    #[error("Global configuration file '{}' cannot define auth; put it in the project configuration instead", .0.display())]
+    GlobalAuth(PathBuf),
     #[error(transparent)]
     Authentication(#[from] crate::authn::AuthError),
     #[error("Invalid api_url: expected an HTTP(S) server origin without userinfo, path, query, or fragment")]
@@ -123,6 +125,9 @@ fn process_args(args: &mut Args) -> Result<Config, ConfigError> {
             if let Some(settings) = read_config(&path, args.global_config_path.is_some())? {
                 if settings.services.is_some() {
                     return Err(ConfigError::GlobalServices(path));
+                }
+                if settings.auth.is_some() {
+                    return Err(ConfigError::GlobalAuth(path));
                 }
                 config.update(settings);
             }
@@ -263,6 +268,14 @@ impl Config {
     }
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum IngressAuth {
+    #[default]
+    Kittengrid,
+    None,
+}
+
 #[derive(Parser, Clone, ClapSerde)]
 #[command(author, version, about, long_about = None)]
 pub struct Config {
@@ -323,6 +336,9 @@ pub struct Config {
 
     #[clap(skip)]
     pub services: Vec<ServiceConfig>,
+
+    #[clap(skip)]
+    pub auth: IngressAuth,
 }
 
 impl fmt::Debug for Config {
@@ -352,6 +368,7 @@ impl fmt::Debug for Config {
             .field("last_commit_sha", &self.last_commit_sha)
             .field("start_terminal", &self.start_terminal)
             .field("services", &self.services)
+            .field("auth", &self.auth)
             .finish()
     }
 }
@@ -500,6 +517,22 @@ mod test {
         let config = process_args(&mut args).unwrap();
         assert_eq!(config.log_level, "info");
         assert_eq!(config.bind_address, "0.0.0.0");
+        assert_eq!(config.auth, IngressAuth::Kittengrid);
+    }
+
+    #[test]
+    fn preview_auth_is_loaded_from_project_yaml() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut args = test_args();
+        args.config_path = Some(file.path().to_owned());
+        std::fs::write(file.path(), "auth: none\n").unwrap();
+        assert_eq!(process_args(&mut args).unwrap().auth, IngressAuth::None);
+
+        std::fs::write(file.path(), "auth: public\n").unwrap();
+        assert!(matches!(
+            process_args(&mut args),
+            Err(ConfigError::Parse { .. })
+        ));
     }
 
     #[test]

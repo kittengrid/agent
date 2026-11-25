@@ -1,5 +1,5 @@
 use crate::{
-    config::Config,
+    config::{Config, IngressAuth},
     development::{self, Client, CreateOptions},
     kittengrid_agent::KittengridAgent,
     login::LoginOptions,
@@ -16,6 +16,9 @@ pub struct DevOptions {
     /// Opt into managing configured processes. By default, only expose them.
     #[arg(long)]
     pub start_services: bool,
+    /// Access policy for published local services. `none` makes them public.
+    #[arg(long, value_enum, default_value = "kittengrid")]
+    pub auth: IngressAuth,
     /// Override the global workspace mapping file.
     #[arg(long, env = "KITTENGRID_WORKSPACES_FILE")]
     pub workspaces_file: Option<PathBuf>,
@@ -97,12 +100,16 @@ pub async fn run(config: &Config, options: &DevOptions) -> Result<(), String> {
     config.last_commit_sha.clear();
     config.start_services = options.start_services;
     config.start_terminal = false;
+    // Local public sharing requires an explicit CLI opt-in; project YAML can
+    // make previews public without exposing developers' local processes.
+    config.auth = options.auth;
     crate::utils::initialize_logger();
     println!(
         "Development environment: {} ({})",
         environment.name, environment.id
     );
     let show_output = config.show_services_output;
+    let public_sharing = config.auth == IngressAuth::None;
     let mut agent = KittengridAgent::new_development(config);
     agent.init().await;
     let result = async {
@@ -111,6 +118,9 @@ pub async fn run(config: &Config, options: &DevOptions) -> Result<(), String> {
             .await
             .map_err(|error| format!("Cannot bind agent listener: {error}"))?;
         agent.register().await.map_err(|error| error.to_string())?;
+        if public_sharing {
+            eprintln!("Public sharing enabled: anyone with a service URL can access it.");
+        }
         agent
             .publish_services()
             .await

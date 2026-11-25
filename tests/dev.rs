@@ -69,8 +69,8 @@ impl Harness {
         let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let directory = tempfile::tempdir().unwrap();
         let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        // Even a CI file asking for service startup must not opt dev into it.
-        let yaml = json!({"start_services":true,"start_terminal":true,"services":[{"name":"web","port":target.local_addr().unwrap().port(),"cmd":"/bin/sh","args":["-c","touch SHOULD_NOT_EXIST"]}]});
+        // The preview settings must not enable local process management or public sharing.
+        let yaml = json!({"auth":"none","start_services":true,"start_terminal":true,"services":[{"name":"web","port":target.local_addr().unwrap().port(),"cmd":"/bin/sh","args":["-c","touch SHOULD_NOT_EXIST"]}]});
         std::fs::write(
             directory.path().join("kittengrid.yaml"),
             serde_yaml::to_string(&yaml).unwrap(),
@@ -219,12 +219,35 @@ async fn dev_exposes_without_spawning_and_keeps_the_existing_process_alive() {
             .body["inactivity_timeout"],
         0
     );
+    assert_eq!(
+        events
+            .iter()
+            .find(|e| e.path == "/api/v1/agents/register")
+            .unwrap()
+            .body["auth"],
+        "kittengrid"
+    );
     for event in events
         .iter()
         .filter(|e| e.path.starts_with("/api/v1/agents/") && e.path != "/api/v1/agents/register")
     {
         assert_eq!(event.query["registration_id"], REGISTRATION);
     }
+}
+
+#[tokio::test]
+async fn dev_can_explicitly_share_services_without_auth() {
+    let harness = Harness::new().await;
+    let child = harness
+        .start(&["--project-id", "project12345", "--auth", "none"])
+        .await;
+    harness.stop(child).await;
+    let events = harness.api.events.lock().await;
+    let registration = events
+        .iter()
+        .find(|e| e.path == "/api/v1/agents/register")
+        .unwrap();
+    assert_eq!(registration.body["auth"], "none");
 }
 
 #[tokio::test]

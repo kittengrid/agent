@@ -23,7 +23,7 @@ async fn environment_id_can_be_supplied_by_cli_environment_or_yaml() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("agent.yml");
         let yaml = if source == "yaml" {
-            "environment_id: 7ia79uwdfc4j\nservices: []\n"
+            "environment_id: 7ia79uwdfc4j\nauth: none\nservices: []\n"
         } else {
             "services: []\n"
         };
@@ -61,7 +61,7 @@ async fn environment_id_can_be_supplied_by_cli_environment_or_yaml() {
             .unwrap();
         assert_eq!(
             request,
-            json!({"environment_id": "7ia79uwdfc4j"}),
+            json!({"environment_id": "7ia79uwdfc4j", "auth": if source == "yaml" { "none" } else { "kittengrid" }}),
             "{source}"
         );
         server.abort();

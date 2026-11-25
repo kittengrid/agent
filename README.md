@@ -35,9 +35,10 @@ kittengrid-agent dev --name my-feature  # Find/create this name for the same own
 kittengrid-agent dev --no-browser       # Print login URL; retain localhost callback
 kittengrid-agent dev --manual           # Copy/paste login, without a callback listener
 kittengrid-agent dev --start-services   # Explicitly opt into process management
+kittengrid-agent dev --auth none        # Allow anyone to access the published services
 ```
 
-`dev` authenticates when necessary, resolves the project, allocates/reuses an environment, registers the agent, publishes service URLs, and stays running. By default it **never starts, restarts, stops, or kills service processes**, including on Ctrl-C or replacement. Backend and YAML/CI startup instructions cannot opt it into process management; only `dev --start-services` does. Terminal startup is disabled. Public process start/stop controls return `409 externally_managed` in expose-only mode; use your own terminal for service logs and process management.
+`dev` authenticates when necessary, resolves the project, allocates/reuses an environment, registers the agent, publishes service URLs, and stays running. By default it **never starts, restarts, stops, or kills service processes**, including on Ctrl-C or replacement. Backend and YAML/CI startup instructions cannot opt it into process management; only `dev --start-services` does. Terminal startup is disabled. Development services require organization membership by default, even if the project YAML opts previews into public access. Run `dev --auth none` only for services you intend to share publicly. Public process start/stop controls return `409 externally_managed` in expose-only mode; use your own terminal for service logs and process management.
 
 Missing/expired OAuth credentials trigger login interactively. In unattended sessions, run `login` first or explicitly select `--manual` / `--no-browser`; the agent does not silently start an interactive flow. Explicit API keys retain precedence.
 
@@ -176,6 +177,8 @@ Successful login writes an `oauth` object containing `client_id`, `access_token`
 API requests use the saved access token and refresh it when within 60 seconds of expiry, including during long-running agent sessions. Refresh tokens rotate; a private `.lock` sidecar serializes refreshes across concurrent processes, and the credentials are reread after locking. Updates use an atomic private-file replacement. Failed refreshes are not retried blindly and do not overwrite saved credentials; run `login` again if the grant is no longer valid. OAuth requests and authenticated API requests do not follow redirects. No logout command is included yet.
 
 ## Project Settings
+
+For preview deployments, set `auth: none` in the project YAML to make published application services public. Omit `auth` or set `auth: kittengrid` to require organization membership. This setting does not expose the agent or the built-in terminal, and cannot be set in global YAML. For local sharing use `dev --auth none` instead.
 
 By default, the agent looks for `kittengrid.yml` and then `kittengrid.yaml` in the current directory, using only the first file found. Use `--config path/to/config.yml` or `KITTENGRID_CONFIG_PATH` to select it explicitly; the flag takes priority over the environment variable. A selected file that cannot be opened or parsed produces a path-specific error and exits with code `1` before registration or service startup, without falling back to another file. When neither project default exists, global/CLI/environment-only configuration remains supported.
 

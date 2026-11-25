@@ -1,3 +1,6 @@
+# Set to none to make preview application services public.
+auth: kittengrid
+
 services:
   - name: service-a
     cmd: python3

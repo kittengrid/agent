@@ -120,6 +120,7 @@ async fn exercise_api(environment_mode: bool) {
     assert_eq!(request.path, "/api/v1/agents/register");
     assert_eq!(request.authorization, "Bearer organization-key");
     let mut expected_registration = serde_json::to_value(&expected_identity).unwrap();
+    expected_registration["auth"] = json!("kittengrid");
     if !environment_mode {
         expected_registration["workflow_run_id"] = json!("123");
     }
@@ -207,7 +208,7 @@ async fn environment_previews_can_still_supply_workflow_and_commit_metadata() {
     let (api, _) = from_registration(&config).await.unwrap();
     assert_eq!(
         requests.recv().await.unwrap().body,
-        json!({"environment_id": "previewenv01", "workflow_run_id": "456"})
+        json!({"environment_id": "previewenv01", "workflow_run_id": "456", "auth": "kittengrid"})
     );
     api.agents_create_service(Uuid::new_v4(), "web".to_string())
         .await
