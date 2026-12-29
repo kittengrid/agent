@@ -15,8 +15,10 @@ jobs:
 
     steps:
     - uses: actions/checkout@v3
-    - name: Test shared crate independently
+    - name: Test kittengrid-core independently
       run: cargo test --locked -p kittengrid-core
+    - name: Test kittenguard independently
+      run: cargo test --locked -p kittenguard
     - name: Build
       run: cargo build --locked --workspace --verbose
     - name: Run workspace tests

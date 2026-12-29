@@ -21,6 +21,17 @@ fn validates_ports_hosts_and_keys() {
     );
 }
 
+#[test]
+fn peer_debug_never_prints_the_private_key() {
+    let peer = Peer {
+        address: Ipv4Addr::new(10, 99, 0, 2),
+        network: "10.99.0.0/24".into(),
+        private_key: "private-key-material".into(),
+        public_key: "public-key-material".into(),
+    };
+    assert!(!format!("{peer:?}").contains(&peer.private_key));
+}
+
 /// A real encrypted WireGuard peer, with an in-memory TCP client. No TUN,
 /// host routes, fixed ports, external network, or elevated permissions.
 struct Client {
@@ -36,6 +47,10 @@ struct Client {
 
 impl Client {
     async fn pair(forwards: Vec<Forward>) -> (Self, KittenGuard) {
+        Self::pair_with_policy(forwards, SourcePolicy::TunnelNetwork).await
+    }
+
+    async fn pair_with_policy(forwards: Vec<Forward>, policy: SourcePolicy) -> (Self, KittenGuard) {
         let server_secret = StaticSecret::from([1; 32]);
         let agent_secret = StaticSecret::from([2; 32]);
         let server_public = PublicKey::from(&server_secret);
@@ -47,12 +62,14 @@ impl Client {
             .with_ip_pair(AppTunTx { tx: decrypted }, AppTunRx::new(packets))
             .with_listen_port(0)
             .with_private_key(server_secret)
-            .with_peer(Peer::new(agent_public).with_allowed_ip("10.99.0.2/32".parse().unwrap()))
+            .with_peer(
+                WireGuardPeer::new(agent_public).with_allowed_ip("10.99.0.2/32".parse().unwrap()),
+            )
             .build()
             .await
             .unwrap();
         let port = wg.read(async |device| device.listen_port()).await;
-        let peer: PeerConfig = serde_json::from_value(serde_json::json!({
+        let peer: Peer = serde_json::from_value(serde_json::json!({
             "address": "10.99.0.2",
             "network": "10.99.0.0/24",
             "private_key": STANDARD.encode(agent_secret.to_bytes()),
@@ -66,7 +83,13 @@ impl Client {
             "public_key": STANDARD.encode(server_public.as_bytes()),
         }))
         .unwrap();
-        let tunnel = KittenGuard::new(&peer, &endpoint, forwards).await.unwrap();
+        let tunnel = match policy {
+            SourcePolicy::TunnelNetwork => KittenGuard::new(&peer, &endpoint, forwards).await,
+            SourcePolicy::GatewayOnly => {
+                KittenGuard::with_policy(&peer, &endpoint, forwards, policy).await
+            }
+        }
+        .unwrap();
         let mut ip = SmolIpDevice::default();
         let mut config = Config::new(HardwareAddress::Ip);
         config.random_seed = 42;
@@ -227,6 +250,72 @@ async fn encrypted_tunnel_handles_repeated_multiport_large_and_dynamic_requests(
     })
     .await
     .expect("encrypted userspace requests must not stall");
+}
+
+#[test]
+fn gateway_policy_accepts_only_a_distinct_in_subnet_host() {
+    let network = "10.99.0.0/24".parse().unwrap();
+    let local = Ipv4Addr::new(10, 99, 0, 2);
+    let gateway = Ipv4Addr::new(10, 99, 0, 1);
+    let outside = Ipv4Addr::new(10, 98, 0, 1);
+    let policy = SourcePolicy::GatewayOnly;
+    assert_eq!(
+        policy
+            .allowed_network(network, local, gateway)
+            .unwrap()
+            .to_string(),
+        "10.99.0.1/32"
+    );
+    assert!(policy.allowed_network(network, local, outside).is_err());
+    assert!(policy.allowed_network(network, local, local).is_err());
+    assert!(policy.allowed_network(network, outside, gateway).is_err());
+    assert_eq!(
+        SourcePolicy::TunnelNetwork
+            .allowed_network(network, local, gateway)
+            .unwrap(),
+        network
+    );
+}
+
+#[tokio::test]
+async fn gateway_only_does_not_forward_another_peers_source_address() {
+    let (forward, server) = echo_server().await;
+    let (mut client, _tunnel) =
+        Client::pair_with_policy(vec![forward.clone()], SourcePolicy::GatewayOnly).await;
+    let body = message(b"gateway");
+    let reply = tokio::time::timeout(
+        Duration::from_secs(5),
+        client.request(forward.port, &body, false),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply, b"gateway");
+
+    // Same established WireGuard session, different inner source IP.
+    client.iface.update_ip_addrs(|addresses| {
+        addresses[0] = IpCidr::new(IpAddress::v4(10, 99, 0, 3), 24);
+    });
+    let blocked = tokio::time::timeout(
+        Duration::from_millis(500),
+        client.request(forward.port, &body, false),
+    )
+    .await;
+    assert!(blocked.is_err(), "another peer must not reach the forward");
+
+    // Positive control: the same source can reach the same forward under the
+    // agent's existing policy, so the failure above is not a routing artifact.
+    let (mut legacy, _legacy_tunnel) = Client::pair(vec![forward.clone()]).await;
+    legacy.iface.update_ip_addrs(|addresses| {
+        addresses[0] = IpCidr::new(IpAddress::v4(10, 99, 0, 3), 24);
+    });
+    let reply = tokio::time::timeout(
+        Duration::from_secs(5),
+        legacy.request(forward.port, &body, false),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply, b"gateway");
+    server.abort();
 }
 
 #[tokio::test]

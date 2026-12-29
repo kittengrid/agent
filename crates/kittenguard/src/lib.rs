@@ -2,16 +2,31 @@
 //!
 //! Each peer owns an isolated IP stack and an ephemeral UDP socket. Tunnel
 //! addresses are never assigned to the host, so registrations can overlap safely.
-use crate::{
-    kittengrid_api::{Endpoint, Peer as PeerConfig},
-    smol_device::{SmolIpDevice, MTU},
-};
+//! Keep the returned handle alive; dropping it stops the tunnel and its proxies.
+//!
+//! ```no_run
+//! use kittenguard::{Endpoint, Forward, KittenGuard, Peer, SourcePolicy};
+//!
+//! async fn management_tunnel(peer: &Peer, gateway: &Endpoint, port: u16)
+//!     -> std::io::Result<KittenGuard>
+//! {
+//!     let forward = Forward::new(port, "127.0.0.1")?;
+//!     KittenGuard::with_policy(peer, gateway, vec![forward], SourcePolicy::GatewayOnly).await
+//! }
+//! ```
+
+mod config;
+mod smol_device;
+
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+pub use config::{Endpoint, Peer, SourcePolicy};
 use gotatun::{
-    device::{DeviceBuilder, Peer},
+    device::{DeviceBuilder, Peer as WireGuardPeer},
     packet::{Ip, Packet, PacketBufPool},
     tun::{IpRecv, IpSend, MtuWatcher},
 };
+use ipnetwork::Ipv4Network;
+use smol_device::{SmolIpDevice, MTU};
 use smoltcp::{
     iface::{Config, Interface, SocketHandle, SocketSet},
     socket::tcp,
@@ -119,31 +134,36 @@ impl Drop for KittenGuard {
 }
 
 impl KittenGuard {
-    pub async fn new(
-        peer: &PeerConfig,
+    /// Start a tunnel using the agent's existing full-network policy.
+    pub async fn new(peer: &Peer, endpoint: &Endpoint, forwards: Vec<Forward>) -> io::Result<Self> {
+        Self::with_policy(peer, endpoint, forwards, SourcePolicy::TunnelNetwork).await
+    }
+
+    /// Start an isolated userspace stack with explicit WireGuard source restrictions.
+    /// Startup does not imply a successful handshake or end-to-end reachability.
+    pub async fn with_policy(
+        peer: &Peer,
         endpoint: &Endpoint,
         forwards: Vec<Forward>,
+        policy: SourcePolicy,
     ) -> io::Result<Self> {
         validate_forwards(&forwards)?;
-        let public_key = decode_key(&endpoint.public_key(), "endpoint public key")?;
-        let private_key = decode_key(&peer.private_key(), "peer private key")?;
-        let endpoint_address = tokio::net::lookup_host(endpoint.public_url())
+        let network: Ipv4Network = peer
+            .network
+            .parse()
+            .map_err(|_| invalid("Invalid peer network"))?;
+        // The interface keeps its assigned subnet even when AllowedIPs is a single /32.
+        let prefix = network.prefix();
+        let allowed = policy.allowed_network(network, peer.address, endpoint.address)?;
+        let public_key = decode_key(&endpoint.public_key, "endpoint public key")?;
+        let private_key = decode_key(&peer.private_key, "peer private key")?;
+        let endpoint_address = tokio::net::lookup_host(&endpoint.public_url)
             .await?
             .next()
             .ok_or_else(|| invalid("WireGuard endpoint resolved to no addresses"))?;
-        let mut wg_peer = Peer::new(PublicKey::from(public_key))
+        let mut wg_peer = WireGuardPeer::new(PublicKey::from(public_key))
             .with_endpoint(endpoint_address)
-            .with_allowed_ip(
-                peer.network()
-                    .parse()
-                    .map_err(|_| invalid("Invalid peer network"))?,
-            );
-        if !wg_peer.allowed_ips[0].is_ipv4()
-            || !wg_peer.allowed_ips[0].contains(std::net::IpAddr::V4(peer.address()))
-        {
-            return Err(invalid("Peer address must belong to its IPv4 network"));
-        }
-        let prefix = wg_peer.allowed_ips[0].prefix();
+            .with_allowed_ip(allowed.into());
         // Establish NAT mappings even before any tunneled request arrives.
         wg_peer.keepalive = Some(5);
 
@@ -172,7 +192,8 @@ impl KittenGuard {
         Ok(Self { commands, task })
     }
 
-    pub(crate) fn is_finished(&self) -> bool {
+    /// Whether the device or forwarding task has stopped, not a handshake check.
+    pub fn is_finished(&self) -> bool {
         self.task.is_finished()
     }
 
@@ -361,7 +382,7 @@ async fn proxy_local_tcp(
     to_smol: mpsc::Sender<Vec<u8>>,
 ) -> io::Result<()> {
     // Resolve on every connection so externally managed services may restart
-    // or move between container addresses without restarting the agent.
+    // or move between container addresses without restarting the tunnel.
     let stream = tokio::time::timeout(
         Duration::from_secs(5),
         tokio::net::TcpStream::connect((target.host.as_str(), target.port)),

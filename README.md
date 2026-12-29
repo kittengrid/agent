@@ -12,9 +12,12 @@ This is usually ran automatically using the kittengrid/action GitHub Action.
 
 The agent is the root package. [`crates/kittengrid-core`](crates/kittengrid-core) provides login, credential storage, OAuth refresh, backend URL validation and logging without the agent's service runtime or `ttyd` build script. Each application supplies its own OAuth client ID and credential path. The agent still uses `kittengrid-agent` and its existing `authn.json`; it will not use, refresh or replace an OAuth session for a different client.
 
+[`crates/kittenguard`](crates/kittenguard) provides userspace WireGuard and TCP forwarding without the agent's API client, authentication or build script. `KittenGuard::new` preserves the agent's tunnel-network policy. Management clients can use `KittenGuard::with_policy` with `SourcePolicy::GatewayOnly` to restrict WireGuard `AllowedIPs` to the gateway's tunnel IP (`/32`). Gateways must still block peer-to-peer forwarding before source NAT: a client cannot distinguish traffic rewritten to the same gateway IP. This is not application-level authorization.
+
 ```bash
-cargo test --locked -p kittengrid-core   # shared crate only
-cargo test --locked --workspace         # agent and shared crate
+cargo test --locked -p kittengrid-core   # authentication and logging
+cargo test --locked -p kittenguard       # local encrypted tunnels, no root or TUN needed
+cargo test --locked --workspace          # agent and both shared crates
 ```
 
 ## Features

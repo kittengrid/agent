@@ -1,4 +1,5 @@
 use super::config::Config;
+pub use kittenguard::{Endpoint, Peer};
 use serde::Deserialize;
 use std::fmt;
 use uuid::Uuid;
@@ -150,52 +151,6 @@ async fn register(
             }
         }
         Err(e) => Err(KittengridApiError::RequestError(e)),
-    }
-}
-
-#[derive(Deserialize, Debug, Clone)]
-pub struct Peer {
-    address: std::net::Ipv4Addr,
-    public_key: String,
-    private_key: String,
-    network: String,
-}
-
-impl Peer {
-    pub fn network(&self) -> String {
-        self.network.clone()
-    }
-    pub fn public_key(&self) -> String {
-        self.public_key.clone()
-    }
-    pub fn private_key(&self) -> String {
-        self.private_key.clone()
-    }
-    pub fn address(&self) -> std::net::Ipv4Addr {
-        self.address
-    }
-}
-
-#[derive(Deserialize, Debug, Clone)]
-pub struct Endpoint {
-    public_url: String,
-    address: std::net::Ipv4Addr,
-    public_key: String,
-    network: String,
-}
-
-impl Endpoint {
-    pub fn network(&self) -> String {
-        self.network.clone()
-    }
-    pub fn public_key(&self) -> String {
-        self.public_key.clone()
-    }
-    pub fn address(&self) -> std::net::Ipv4Addr {
-        self.address
-    }
-    pub fn public_url(&self) -> String {
-        self.public_url.clone()
     }
 }
 
