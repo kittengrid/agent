@@ -25,8 +25,8 @@ pub mod persisted_buf_reader_broadcaster;
 pub mod service;
 pub mod ttyd;
 
-pub mod kittenguard;
-mod smol_device;
+// Preserve the agent's public tunnel API for existing callers.
+pub use kittenguard;
 
 extern crate alloc;
 

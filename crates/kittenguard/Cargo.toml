@@ -1,0 +1,20 @@
+[package]
+name = "kittenguard"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Userspace WireGuard tunnels and TCP forwarding for Kittengrid clients"
+
+[dependencies]
+base64 = "0.22.1"
+gotatun = { version = "0.10.2", features = ["device"] }
+ipnetwork = "0.21"
+log = "0.4"
+rand = "0.10.1"
+serde = { version = "1", features = ["derive"] }
+smoltcp = { version = "0.14.0", default-features = false, features = ["std", "log", "medium-ip", "proto-ipv4", "socket-tcp"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+
+[dev-dependencies]
+serde_json = "1"
