@@ -27,11 +27,7 @@ pub(crate) enum ConfigError {
     #[error("Global configuration file '{}' cannot define auth; put it in the project configuration instead", .0.display())]
     GlobalAuth(PathBuf),
     #[error(transparent)]
-    Authentication(#[from] crate::authn::AuthError),
-    #[error("Invalid api_url: expected an HTTP(S) server origin without userinfo, path, query, or fragment")]
-    InvalidApiUrl,
-    #[error("OAuth requires an HTTPS api_url (HTTP is allowed for localhost)")]
-    InsecureOAuthApiUrl,
+    Authentication(#[from] kittengrid_core::AuthError),
 }
 
 struct ParsedConfig {
@@ -157,7 +153,7 @@ fn process_args(args: &mut Args) -> Result<Config, ConfigError> {
         config.api_url = DEFAULT_API_URL.to_owned();
     }
     config.set_defaults_if_missing();
-    config.validate()?;
+    config.credentials().backend()?;
 
     // Saved credentials are a fallback, never an override of explicitly
     // configured keys. An unused auth file is not opened or validated.
@@ -169,7 +165,8 @@ fn process_args(args: &mut Args) -> Result<Config, ConfigError> {
         && config.api_key.is_empty()
         && !config.auth_file.as_os_str().is_empty()
     {
-        if let Some(api_key) = crate::authn::load_api_key(&config.auth_file, explicit_auth_file)? {
+        if let Some(api_key) = kittengrid_core::load_api_key(&config.auth_file, explicit_auth_file)?
+        {
             config.api_key = api_key;
         }
     }
@@ -221,32 +218,14 @@ pub struct Args {
 }
 
 impl Config {
-    fn validate(&self) -> Result<(), ConfigError> {
-        self.backend().map(|_| ())
-    }
-
-    pub(crate) fn backend(&self) -> Result<url::Url, ConfigError> {
-        let url = url::Url::parse(&self.api_url).map_err(|_| ConfigError::InvalidApiUrl)?;
-        if !matches!(url.scheme(), "http" | "https")
-            || url.host_str().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.path() != "/"
-            || url.query().is_some()
-            || url.fragment().is_some()
-        {
-            return Err(ConfigError::InvalidApiUrl);
+    pub(crate) fn credentials(&self) -> kittengrid_core::AuthConfig<'_> {
+        kittengrid_core::AuthConfig {
+            api_url: &self.api_url,
+            api_key: &self.api_key,
+            auth_file: &self.auth_file,
+            client_id: "kittengrid-agent",
+            display_name: "Kittengrid Agent",
         }
-        Ok(url)
-    }
-
-    pub(crate) fn oauth_backend(&self) -> Result<url::Url, ConfigError> {
-        let url = self.backend()?;
-        let local = matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"));
-        if url.scheme() != "https" && !(url.scheme() == "http" && local) {
-            return Err(ConfigError::InsecureOAuthApiUrl);
-        }
-        Ok(url)
     }
 
     fn set_defaults_if_missing(&mut self) -> &mut Self {
@@ -481,34 +460,12 @@ mod test {
             let mut args = test_args();
             args.config.api_url = Some(api_url.into());
             let error = process_args(&mut args).unwrap_err();
-            assert!(matches!(error, ConfigError::InvalidApiUrl));
+            assert!(matches!(
+                error,
+                ConfigError::Authentication(kittengrid_core::AuthError::InvalidApiUrl)
+            ));
             assert!(!error.to_string().contains("secret"));
         }
-    }
-
-    #[test]
-    fn oauth_requires_https_except_for_localhost() {
-        for api_url in [
-            "https://backend.example",
-            "http://localhost:3000",
-            "http://127.0.0.1:3000",
-            "http://[::1]:3000",
-        ] {
-            let config = Config {
-                api_url: api_url.into(),
-                ..Default::default()
-            };
-            assert!(config.oauth_backend().is_ok());
-        }
-        let config = Config {
-            api_url: "http://backend.example".into(),
-            ..Default::default()
-        };
-        assert!(config.validate().is_ok());
-        assert!(matches!(
-            config.oauth_backend(),
-            Err(ConfigError::InsecureOAuthApiUrl)
-        ));
     }
 
     #[test]

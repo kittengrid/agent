@@ -39,6 +39,7 @@ RUN cargo new --bin kittengrid-agent \
     && mkdir /kittengrid-agent/src/log_generator && echo "fn main() {}" > /kittengrid-agent/src/log_generator/dummy-main.rs
 WORKDIR /kittengrid-agent
 COPY Cargo.toml Cargo.lock ./
+COPY crates/kittengrid-core/ crates/kittengrid-core/
 RUN sed -i 's#src/main.rs#src/dummy-main.rs#' Cargo.toml
 RUN sed -i 's#src/log_generator/main.rs#src/log_generator/dummy-main.rs#' Cargo.toml
 RUN sed -i 's#src/lib.rs#src/dummy-lib.rs#' Cargo.toml

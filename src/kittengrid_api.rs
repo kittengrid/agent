@@ -97,7 +97,9 @@ async fn register(
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    let bearer = crate::credential_provider::bearer(config)
+    let bearer = config
+        .credentials()
+        .bearer()
         .await
         .map_err(|error| KittengridApiError::AuthenticationError(error.to_string()))?;
     let mut payload: serde_json::Map<String, serde_json::Value> = agent_identity(config)
@@ -520,7 +522,10 @@ impl KittengridApi {
         if self.replaced.is_cancelled() {
             return Err(KittengridApiError::AgentReplaced);
         }
-        let bearer = crate::credential_provider::bearer(&self.config)
+        let bearer = self
+            .config
+            .credentials()
+            .bearer()
             .await
             .map_err(|error| KittengridApiError::AuthenticationError(error.to_string()))?;
         Ok(request
