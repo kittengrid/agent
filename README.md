@@ -8,6 +8,15 @@ automatically managing their lifecycle, health checks, and network exposure.
 
 This is usually ran automatically using the kittengrid/action GitHub Action.
 
+## Rust workspace
+
+The agent is the root package. [`crates/kittengrid-core`](crates/kittengrid-core) provides login, credential storage, OAuth refresh, backend URL validation and logging without the agent's service runtime or `ttyd` build script. Each application supplies its own OAuth client ID and credential path. The agent still uses `kittengrid-agent` and its existing `authn.json`; it will not use, refresh or replace an OAuth session for a different client.
+
+```bash
+cargo test --locked -p kittengrid-core   # shared crate only
+cargo test --locked --workspace         # agent and shared crate
+```
+
 ## Features
 
 - **Service management**: Automatically starts, stops, and restarts services based on configuration.

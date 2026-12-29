@@ -86,7 +86,10 @@ impl<'a> Client<'a> {
                 .timeout(std::time::Duration::from_secs(30))
                 .build()
                 .map_err(|_| "Cannot initialize API client")?,
-            backend: config.backend().map_err(|error| error.to_string())?,
+            backend: config
+                .credentials()
+                .backend()
+                .map_err(|error| error.to_string())?,
             config,
         };
         client.bearer().await?;
@@ -94,7 +97,10 @@ impl<'a> Client<'a> {
     }
 
     async fn bearer(&self) -> Result<String, String> {
-        let bearer = crate::credential_provider::bearer(self.config)
+        let bearer = self
+            .config
+            .credentials()
+            .bearer()
             .await
             .map_err(|error| error.to_string())?;
         if bearer.is_empty() {

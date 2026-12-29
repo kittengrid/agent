@@ -1,7 +1,7 @@
 use super::callback;
 use crate::{
     authn::{self, AuthError, OAuthCredentials},
-    config::Config,
+    AuthConfig,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rand::TryRng;
@@ -9,8 +9,6 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 use tokio::sync::oneshot;
-
-const OAUTH_CLIENT_ID: &str = "kittengrid-agent";
 
 #[derive(Clone, Copy)]
 pub(crate) enum AuthorizationMode {
@@ -20,7 +18,6 @@ pub(crate) enum AuthorizationMode {
 
 pub(crate) struct PendingAuthorization {
     pub(crate) url: url::Url,
-    backend: url::Url,
     verifier: String,
     state: String,
     redirect_uri: String,
@@ -47,22 +44,23 @@ fn random_secret() -> Result<String, AuthError> {
 /// Coordinates browser authorization, callbacks, token exchange, and refresh.
 /// Returns credentials to callers without reading or writing credential files.
 pub(crate) struct OAuthManager<'a> {
-    config: &'a Config,
+    backend: url::Url,
+    client_id: &'a str,
 }
 
 impl<'a> OAuthManager<'a> {
-    pub(crate) fn new(config: &'a Config) -> Self {
-        Self { config }
+    pub(crate) fn new(config: &AuthConfig<'a>) -> Result<Self, AuthError> {
+        Ok(Self {
+            backend: config.oauth_backend()?,
+            client_id: config.client_id,
+        })
     }
 
     pub(crate) async fn begin_authorization(
         &self,
         mode: AuthorizationMode,
     ) -> Result<PendingAuthorization, AuthError> {
-        let config = self.config;
-        let backend = config
-            .oauth_backend()
-            .map_err(|error| authn::failure(&error.to_string()))?;
+        let backend = &self.backend;
         let verifier = random_secret()?;
         let state = random_secret()?;
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
@@ -85,7 +83,7 @@ impl<'a> OAuthManager<'a> {
             .join("oauth/authorize")
             .map_err(|_| authn::failure("Invalid authorization URL"))?;
         authorization.query_pairs_mut().extend_pairs([
-            ("client_id", OAUTH_CLIENT_ID),
+            ("client_id", self.client_id),
             ("response_type", "code"),
             ("redirect_uri", &redirect_uri),
             ("state", &state),
@@ -94,7 +92,6 @@ impl<'a> OAuthManager<'a> {
         ]);
         Ok(PendingAuthorization {
             url: authorization,
-            backend,
             verifier,
             state,
             redirect_uri,
@@ -119,30 +116,19 @@ impl<'a> OAuthManager<'a> {
                 .map_err(|_| authn::failure("Manual handoff closed unexpectedly"))??;
             callback::manual_code(&handoff, &pending.state)?
         };
-        let backend = &pending.backend;
-        let redirect_uri = &pending.redirect_uri;
-        let verifier = &pending.verifier;
-        self.token(
-            backend,
-            OAUTH_CLIENT_ID,
-            &[
-                ("grant_type", "authorization_code"),
-                ("client_id", OAUTH_CLIENT_ID),
-                ("code", &code),
-                ("redirect_uri", redirect_uri),
-                ("code_verifier", verifier),
-            ],
-        )
+        self.token(&[
+            ("grant_type", "authorization_code"),
+            ("client_id", self.client_id),
+            ("code", &code),
+            ("redirect_uri", &pending.redirect_uri),
+            ("code_verifier", &pending.verifier),
+        ])
         .await
     }
 
-    async fn token(
-        &self,
-        backend: &url::Url,
-        client_id: &str,
-        fields: &[(&str, &str)],
-    ) -> Result<OAuthCredentials, AuthError> {
-        let endpoint = backend
+    async fn token(&self, fields: &[(&str, &str)]) -> Result<OAuthCredentials, AuthError> {
+        let endpoint = self
+            .backend
             .join("oauth/token")
             .map_err(|_| authn::failure("Invalid token endpoint"))?;
         let client = reqwest::Client::builder()
@@ -160,7 +146,7 @@ impl<'a> OAuthManager<'a> {
             })?;
         if !response.status().is_success() {
             return Err(authn::failure(&format!(
-                "OAuth token request rejected (HTTP {}); run kittengrid-agent login again",
+                "OAuth token request rejected (HTTP {}); run login again",
                 response.status().as_u16()
             )));
         }
@@ -179,7 +165,7 @@ impl<'a> OAuthManager<'a> {
             .checked_add(token.expires_in)
             .ok_or_else(|| authn::failure("Invalid OAuth token lifetime"))?;
         Ok(OAuthCredentials {
-            client_id: client_id.into(),
+            client_id: self.client_id.into(),
             access_token: token.access_token,
             refresh_token: token.refresh_token,
             expires_at,
@@ -190,19 +176,11 @@ impl<'a> OAuthManager<'a> {
         &self,
         credentials: &OAuthCredentials,
     ) -> Result<OAuthCredentials, AuthError> {
-        let backend = self
-            .config
-            .oauth_backend()
-            .map_err(|error| authn::failure(&error.to_string()))?;
-        self.token(
-            &backend,
-            &credentials.client_id,
-            &[
-                ("grant_type", "refresh_token"),
-                ("client_id", &credentials.client_id),
-                ("refresh_token", &credentials.refresh_token),
-            ],
-        )
+        self.token(&[
+            ("grant_type", "refresh_token"),
+            ("client_id", self.client_id),
+            ("refresh_token", &credentials.refresh_token),
+        ])
         .await
     }
 }

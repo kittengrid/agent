@@ -6,7 +6,13 @@ use std::{
 };
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum AuthError {
+pub enum AuthError {
+    #[error("Invalid api_url: expected an HTTP(S) server origin without userinfo, path, query, or fragment")]
+    InvalidApiUrl,
+    #[error("OAuth requires an HTTPS api_url (HTTP is allowed for localhost)")]
+    InsecureOAuthApiUrl,
+    #[error("OAuth credentials belong to another application; choose a different --auth-file")]
+    ClientMismatch,
     #[error("Failed to read authentication file '{}': {source}", path.display())]
     Read { path: PathBuf, source: io::Error },
     #[error("Authentication file '{}' must be a regular file", .0.display())]
@@ -47,6 +53,15 @@ pub(crate) struct OAuthCredentials {
     pub expires_at: u64,
 }
 
+impl OAuthCredentials {
+    pub(crate) fn check_client(&self, client_id: &str) -> Result<(), AuthError> {
+        if self.client_id != client_id {
+            return Err(AuthError::ClientMismatch);
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn failure(message: &str) -> AuthError {
     AuthError::OAuth(message.into())
 }
@@ -55,7 +70,8 @@ fn valid_secret(value: &str) -> bool {
     !value.is_empty() && !value.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
-pub(crate) fn load_api_key(path: &Path, required: bool) -> Result<Option<String>, AuthError> {
+/// Read an API key from a private file, allowing a missing file unless required.
+pub fn load_api_key(path: &Path, required: bool) -> Result<Option<String>, AuthError> {
     Ok(load(path, required)?.and_then(|auth| auth.api_key))
 }
 
@@ -96,9 +112,7 @@ pub(crate) fn load(path: &Path, required: bool) -> Result<Option<AuthFile>, Auth
             || !valid_secret(&oauth.access_token)
             || !valid_secret(&oauth.refresh_token)
         {
-            return Err(failure(
-                "Invalid saved OAuth credentials; run kittengrid-agent login again",
-            ));
+            return Err(failure("Invalid saved OAuth credentials; run login again"));
         }
     }
     if auth.api_key.is_none() && auth.oauth.is_none() {
@@ -200,8 +214,17 @@ pub(crate) fn save(path: &Path, auth: &AuthFile) -> Result<(), AuthError> {
     Ok(())
 }
 
+pub(crate) fn check_login_target(path: &Path, client_id: &str) -> Result<(), AuthError> {
+    if let Some(existing) = load(path, false)?.and_then(|auth| auth.oauth) {
+        existing.check_client(client_id)?;
+    }
+    Ok(())
+}
+
 pub(crate) async fn save_login(path: &Path, oauth: OAuthCredentials) -> Result<(), AuthError> {
     let _lock = lock(path).await?;
+    // Another application may have logged in while the browser was open.
+    check_login_target(path, &oauth.client_id)?;
     save(
         path,
         &AuthFile {

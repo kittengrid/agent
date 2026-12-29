@@ -15,7 +15,9 @@ jobs:
 
     steps:
     - uses: actions/checkout@v3
+    - name: Test shared crate independently
+      run: cargo test --locked -p kittengrid-core
     - name: Build
-      run: cargo build --verbose
-    - name: Run tests
-      run: cargo test --lib --verbose
+      run: cargo build --locked --workspace --verbose
+    - name: Run workspace tests
+      run: cargo test --locked --workspace
