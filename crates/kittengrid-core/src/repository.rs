@@ -40,7 +40,7 @@ impl RepositoryIdentity {
         let provider = match host.as_str() {
             "github.com" => "github",
             "gitlab.com" => "gitlab",
-            _ => return Err("Cannot infer the Git provider; use --project-id or configure --vcs-provider and --project-vcs-path".into()),
+            _ => return Err("Cannot infer the Git provider; use --project-id".into()),
         };
         let path = path.trim_matches('/');
         let path = path.strip_suffix(".git").unwrap_or(path);
@@ -71,7 +71,8 @@ impl RepositoryIdentity {
     }
 }
 
-pub(crate) async fn git(directory: &Path, arguments: &[&str]) -> Result<String, String> {
+/// Run local Git discovery commands with trusted arguments and no credential prompt.
+pub async fn git(directory: &Path, arguments: &[&str]) -> Result<String, String> {
     let mut command = Command::new("git");
     command
         .current_dir(directory)

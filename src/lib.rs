@@ -14,7 +14,7 @@ mod endpoints;
 pub mod kittengrid_api;
 pub mod login;
 pub mod process_controller;
-pub mod repository;
+pub use kittengrid_core::repository;
 pub mod utils;
 mod workspaces;
 use axum::{
