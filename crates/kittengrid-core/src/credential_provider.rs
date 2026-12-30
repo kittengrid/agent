@@ -23,8 +23,7 @@ impl AuthConfig<'_> {
             .oauth
             .as_mut()
             .ok_or_else(|| authn::failure("No OAuth credentials; run login again"))?;
-        oauth.check_client(self.client_id)?;
-        let manager = OAuthManager::new(self)?;
+        let manager = OAuthManager::for_session(self, oauth)?;
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -35,5 +34,27 @@ impl AuthConfig<'_> {
             authn::save(self.auth_file, &auth)?;
         }
         Ok(auth.oauth.unwrap().access_token)
+    }
+
+    /// Revoke this client's stored OAuth pair without refreshing it. A failed
+    /// revocation retains the file for retry. API keys are never revoked.
+    pub async fn logout(&self) -> Result<bool, AuthError> {
+        if self.auth_file.as_os_str().is_empty() {
+            return Err(authn::failure("Logout requires an authentication file"));
+        }
+        // Serialize with login and rotating refresh. A concurrent refresh may
+        // have replaced the token pair before we acquired this lock.
+        let _lock = authn::lock(self.auth_file).await?;
+        let Some(mut auth) = authn::load(self.auth_file, false)? else {
+            return Ok(false);
+        };
+        let Some(oauth) = auth.oauth.take() else {
+            return Ok(false);
+        };
+        OAuthManager::for_session(self, &oauth)?
+            .revoke(&oauth)
+            .await?;
+        authn::remove_session(self.auth_file, &auth)?;
+        Ok(true)
     }
 }

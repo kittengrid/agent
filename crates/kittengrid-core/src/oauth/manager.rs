@@ -56,6 +56,16 @@ impl<'a> OAuthManager<'a> {
         })
     }
 
+    pub(crate) fn for_session(
+        config: &AuthConfig<'a>,
+        credentials: &OAuthCredentials,
+    ) -> Result<Self, AuthError> {
+        credentials.check_client(config.client_id)?;
+        let manager = Self::new(config)?;
+        credentials.check_backend(&manager.backend)?;
+        Ok(manager)
+    }
+
     pub(crate) async fn begin_authorization(
         &self,
         mode: AuthorizationMode,
@@ -126,17 +136,46 @@ impl<'a> OAuthManager<'a> {
         .await
     }
 
+    fn client() -> Result<reqwest::Client, AuthError> {
+        reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|_| authn::failure("Cannot initialize OAuth client"))
+    }
+
+    pub(crate) async fn revoke(&self, credentials: &OAuthCredentials) -> Result<(), AuthError> {
+        let endpoint = self
+            .backend
+            .join("oauth/revoke")
+            .map_err(|_| authn::failure("Invalid revocation endpoint"))?;
+        let response = Self::client()?
+            .post(endpoint)
+            .form(&[
+                ("client_id", self.client_id),
+                ("token", credentials.refresh_token.as_str()),
+                ("token_type_hint", "refresh_token"),
+            ])
+            .send()
+            .await
+            .map_err(|_| {
+                authn::failure("OAuth revocation failed; credentials retained, retry logout")
+            })?;
+        if response.status() != reqwest::StatusCode::OK {
+            return Err(authn::failure(&format!(
+                "OAuth revocation rejected (HTTP {}); credentials retained, retry logout",
+                response.status().as_u16()
+            )));
+        }
+        Ok(())
+    }
+
     async fn token(&self, fields: &[(&str, &str)]) -> Result<OAuthCredentials, AuthError> {
         let endpoint = self
             .backend
             .join("oauth/token")
             .map_err(|_| authn::failure("Invalid token endpoint"))?;
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(30))
-            .build()
-            .map_err(|_| authn::failure("Cannot initialize OAuth client"))?;
-        let response = client
+        let response = Self::client()?
             .post(endpoint)
             .form(fields)
             .send()
@@ -166,6 +205,7 @@ impl<'a> OAuthManager<'a> {
             .ok_or_else(|| authn::failure("Invalid OAuth token lifetime"))?;
         Ok(OAuthCredentials {
             client_id: self.client_id.into(),
+            api_url: Some(self.backend.to_string()),
             access_token: token.access_token,
             refresh_token: token.refresh_token,
             expires_at,

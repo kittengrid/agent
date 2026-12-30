@@ -49,6 +49,7 @@ async fn authorization_uses_the_calling_applications_client_id() {
 fn session(client_id: &str, expires_at: u64) -> OAuthCredentials {
     OAuthCredentials {
         client_id: client_id.into(),
+        api_url: None,
         access_token: format!("{client_id}-access"),
         refresh_token: format!("{client_id}-refresh"),
         expires_at,
@@ -67,6 +68,10 @@ async fn cannot_use_refresh_or_replace_another_applications_session() {
         let before = std::fs::read(&path).unwrap();
         assert!(matches!(
             config.bearer().await,
+            Err(AuthError::ClientMismatch)
+        ));
+        assert!(matches!(
+            config.logout().await,
             Err(AuthError::ClientMismatch)
         ));
         let options = LoginOptions {
@@ -93,4 +98,71 @@ async fn cannot_use_refresh_or_replace_another_applications_session() {
         .await
         .unwrap();
     assert_eq!(own.bearer().await.unwrap(), "test-client-access");
+}
+
+#[tokio::test]
+async fn sessions_cannot_be_used_refreshed_or_revoked_at_another_origin() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("authn.json");
+    let config = config(&path);
+    for expiry in [u64::MAX, 0] {
+        let mut credentials = session(config.client_id, expiry);
+        credentials.api_url = Some("https://other.example/".into());
+        save_login(&path, credentials).await.unwrap();
+        let before = std::fs::read(&path).unwrap();
+        for error in [
+            config.bearer().await.unwrap_err(),
+            config.logout().await.unwrap_err(),
+        ] {
+            assert!(error.to_string().contains("another backend"));
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+}
+
+#[tokio::test]
+async fn logout_serializes_with_refresh_and_preserves_api_keys() {
+    use axum::{http::StatusCode, routing::post, Router};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let backend = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new().route(
+        "/oauth/revoke",
+        post(|body: String| async move {
+            if body == "client_id=test-client&token=rotated&token_type_hint=refresh_token" {
+                StatusCode::OK
+            } else {
+                StatusCode::BAD_REQUEST
+            }
+        }),
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("authn.json");
+    let config = AuthConfig {
+        api_url: &backend,
+        ..config(&path)
+    };
+    assert!(!config.logout().await.unwrap());
+    let mut credentials = session(config.client_id, 0);
+    let guard = authn::lock(&path).await.unwrap();
+    let mut logout = Box::pin(config.logout());
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(25), &mut logout)
+            .await
+            .is_err()
+    );
+    credentials.refresh_token = "rotated".into();
+    authn::save(
+        &path,
+        &authn::AuthFile {
+            api_key: Some("keep".into()),
+            oauth: Some(credentials),
+        },
+    )
+    .unwrap();
+    drop(guard);
+    assert!(logout.await.unwrap());
+    assert!(!config.logout().await.unwrap());
+    assert_eq!(config.bearer().await.unwrap(), "keep");
+    assert!(authn::load(&path, true).unwrap().unwrap().oauth.is_none());
 }
