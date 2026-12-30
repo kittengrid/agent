@@ -1,4 +1,4 @@
-//! Shared authentication and logging for Kittengrid command-line clients.
+//! Shared authentication, Git discovery and logging for Kittengrid clients.
 //! Each application supplies its own OAuth identity and credential location.
 
 mod authn;
@@ -7,6 +7,7 @@ mod logging;
 mod login;
 pub mod management;
 mod oauth;
+pub mod repository;
 
 #[cfg(test)]
 mod tests;
