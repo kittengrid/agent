@@ -1,4 +1,5 @@
 use super::config::Config;
+use kittengrid_core::management::{Recipient, Verifier};
 pub use kittenguard::{Endpoint, Peer};
 use serde::Deserialize;
 use std::fmt;
@@ -19,7 +20,7 @@ pub struct KittengridApi {
     api_url: String,
     client: reqwest::Client,
     config: Config,
-    registration_id: Uuid,
+    pub(crate) management: Verifier,
     expose_only: bool,
     replaced: tokio_util::sync::CancellationToken,
 }
@@ -63,6 +64,8 @@ pub struct StartupOptions {
 #[derive(Deserialize)]
 struct RegistrationResponse {
     registration_id: Uuid,
+    environment_id: String,
+    management_public_key: String,
     #[serde(flatten)]
     startup: StartupOptions,
 }
@@ -131,12 +134,26 @@ async fn register(
                     .json::<RegistrationResponse>()
                     .await
                     .map_err(|error| KittengridApiError::DeserializationError(error.to_string()))?;
+                if !config.environment_id.is_empty()
+                    && registration.environment_id != config.environment_id
+                {
+                    return Err(KittengridApiError::DeserializationError(
+                        "Unexpected environment identity".into(),
+                    ));
+                }
+                let management = Verifier::new(
+                    Recipient::Agent,
+                    &registration.environment_id,
+                    registration.registration_id,
+                    &registration.management_public_key,
+                )
+                .map_err(|error| KittengridApiError::DeserializationError(error.to_string()))?;
                 Ok((
                     KittengridApi {
                         config: config.clone(),
                         api_url: config.api_url.clone(),
                         client,
-                        registration_id: registration.registration_id,
+                        management,
                         expose_only: false,
                         replaced: tokio_util::sync::CancellationToken::new(),
                     },
@@ -210,7 +227,7 @@ pub struct PeersCreateServiceResponse {
 
 impl KittengridApi {
     pub fn registration_id(&self) -> Uuid {
-        self.registration_id
+        self.management.registration_id()
     }
 
     pub fn replacement_token(&self) -> tokio_util::sync::CancellationToken {
@@ -486,7 +503,7 @@ impl KittengridApi {
         Ok(request
             .bearer_auth(bearer)
             .query(&agent_identity(&self.config))
-            .query(&[("registration_id", self.registration_id)]))
+            .query(&[("registration_id", self.registration_id())]))
     }
 }
 
@@ -575,24 +592,26 @@ mod test {
     }
 
     #[tokio::test]
-    async fn successful_registration_requires_a_registration_id() {
-        let (config, server) = registration_server(
-            axum::http::StatusCode::CREATED,
+    async fn registration_requires_identity_and_verification_key() {
+        for body in [
             r#"{"start_services":true}"#,
-        )
-        .await;
-        assert!(matches!(
-            from_registration(&config).await,
-            Err(KittengridApiError::DeserializationError(_))
-        ));
-        server.abort();
+            r#"{"registration_id":"5c7bbfe8-a6b1-4f48-aeb8-72d25dcc2399","environment_id":"7ia79uwdfc4j"}"#,
+            r#"{"registration_id":"5c7bbfe8-a6b1-4f48-aeb8-72d25dcc2399","environment_id":"7ia79uwdfc4j","management_public_key":"invalid"}"#,
+        ] {
+            let (config, server) = registration_server(axum::http::StatusCode::CREATED, body).await;
+            assert!(matches!(
+                from_registration(&config).await,
+                Err(KittengridApiError::DeserializationError(_))
+            ));
+            server.abort();
+        }
     }
 
     #[tokio::test]
     async fn registration_success_preserves_startup_options() {
         let (config, server) = registration_server(
             axum::http::StatusCode::CREATED,
-            r#"{"start_services":true,"start_terminal":false,"registration_id":"5c7bbfe8-a6b1-4f48-aeb8-72d25dcc2399"}"#,
+            r#"{"start_services":true,"start_terminal":false,"registration_id":"5c7bbfe8-a6b1-4f48-aeb8-72d25dcc2399","environment_id":"7ia79uwdfc4j","management_public_key":"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="}"#,
         )
         .await;
         let (_, options) = from_registration(&config).await.unwrap();

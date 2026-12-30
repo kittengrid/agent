@@ -41,7 +41,7 @@ async fn api_server() -> (
                 serde_json::from_slice(&bytes).unwrap()
             };
             let response = match path.as_str() {
-                "/api/v1/agents/register" => json!({"start_services": true, "start_terminal": false, "registration_id": "5c7bbfe8-a6b1-4f48-aeb8-72d25dcc2399"}),
+                "/api/v1/agents/register" => json!({"start_services": true, "start_terminal": false, "registration_id": "5c7bbfe8-a6b1-4f48-aeb8-72d25dcc2399", "environment_id":body["environment_id"].as_str().unwrap_or("7ia79uwdfc4j"), "management_public_key":"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="}),
                 "/api/v1/peers" => json!([]),
                 "/api/v1/peers/service" => json!({"public_url": "https://web.example.test"}),
                 "/api/v1/peers/endpoint" => json!({
