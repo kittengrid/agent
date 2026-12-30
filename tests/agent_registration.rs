@@ -20,7 +20,7 @@ async fn server() -> (Config, Requests, tokio::task::JoinHandle<()>) {
     let app = Router::new()
         .route(
             "/api/v1/agents/register",
-            post(|| async { Json(serde_json::json!({"registration_id":REGISTRATION})) }),
+            post(|| async { Json(serde_json::json!({"registration_id":REGISTRATION, "environment_id":"environment", "management_public_key":"6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw="})) }),
         )
         .route("/api/v1/agents/heartbeat", post(replaced))
         .route("/api/v1/agents/environment", put(replaced))

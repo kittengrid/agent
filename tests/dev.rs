@@ -1,5 +1,8 @@
 use axum::{body::to_bytes, extract::Request, http::StatusCode, routing::any, Json, Router};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use ed25519_dalek::{Signer, SigningKey};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     process::Stdio,
@@ -54,7 +57,7 @@ impl Harness {
                     if state.missing.swap(false,Ordering::SeqCst) { return (StatusCode::NOT_FOUND,Json(json!({}))); }
                     json!({"id":path.rsplit('/').next().unwrap(),"project_id":"project12345","name":"user-random","status":"sleeping","created":false,"name_generated":true})
                 },
-                "/api/v1/agents/register" => json!({"registration_id":REGISTRATION,"start_services":true,"start_terminal":true}),
+                "/api/v1/agents/register" => json!({"registration_id":REGISTRATION,"environment_id":body["environment_id"],"management_public_key":STANDARD.encode(SigningKey::from_bytes(&[7;32]).verifying_key().to_bytes()),"start_services":true,"start_terminal":true}),
                 "/api/v1/agents/heartbeat" => json!({}),
                 "/api/v1/agents/environment" => { if body["status"]=="running" {state.running.store(true,Ordering::SeqCst);} json!({}) },
                 "/api/v1/agents/service" => json!({}),
@@ -123,13 +126,48 @@ impl Harness {
     }
     async fn stop(&self, child: tokio::process::Child) -> String {
         let port = self.api.port.load(Ordering::SeqCst);
-        let response = reqwest::Client::new()
-            .post(format!("http://127.0.0.1:{port}/sys/shutdown"))
-            .json(&json!({"message":"test stop","registration_id":REGISTRATION}))
-            .send()
+        let id = self
+            .api
+            .events
+            .lock()
             .await
-            .unwrap();
-        assert!(response.status().is_success());
+            .iter()
+            .rev()
+            .find(|e| e.path == "/api/v1/agents/register")
+            .unwrap()
+            .body["environment_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let client = reqwest::Client::new();
+        let key = SigningKey::from_bytes(&[7; 32]);
+        for (registration, expected) in [
+            (uuid::Uuid::new_v4().to_string(), StatusCode::CONFLICT),
+            (REGISTRATION.to_owned(), StatusCode::OK),
+        ] {
+            let body = json!({"message":"test stop","registration_id":registration}).to_string();
+            let timestamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            let nonce = uuid::Uuid::new_v4();
+            let digest = STANDARD.encode(Sha256::digest(&body));
+            let message = format!("kittengrid-management-v1\nagent\n{id}\n{REGISTRATION}\nPOST\n/sys/shutdown\n{digest}\n{timestamp}\n{nonce}");
+            let response = client
+                .post(format!("http://127.0.0.1:{port}/sys/shutdown"))
+                .header("Content-Type", "application/json")
+                .header("X-Kittengrid-Timestamp", timestamp)
+                .header("X-Kittengrid-Nonce", nonce.to_string())
+                .header(
+                    "X-Kittengrid-Signature",
+                    STANDARD.encode(key.sign(message.as_bytes()).to_bytes()),
+                )
+                .body(body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), expected);
+        }
         let output = tokio::time::timeout(Duration::from_secs(8), child.wait_with_output())
             .await
             .expect("dev should stop gracefully")

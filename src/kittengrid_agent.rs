@@ -339,7 +339,7 @@ impl KittengridAgent {
             listener,
             Arc::clone(&self.services),
             self.capabilities.clone(),
-            self.api.as_ref().map(|api| api.registration_id()),
+            self.api.as_ref().map(|api| api.management.clone()),
             !self.development || self.config.start_services,
             self.development.then(|| self.shutdown.clone()),
         );

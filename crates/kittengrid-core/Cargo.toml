@@ -6,9 +6,10 @@ license = "MIT"
 description = "Authentication and logging for Kittengrid clients"
 
 [dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["http1", "query", "tokio"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "original-uri", "query", "tokio"] }
 base64 = "0.22.1"
 clap = { version = "4.6.1", features = ["derive"] }
+ed25519-dalek = "3"
 env_logger = "0.11.10"
 filelock = { version = "0.7", features = ["tokio"] }
 log = "0.4"
@@ -21,4 +22,5 @@ tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt", "signal", "sync", "time"] }
 url = "2.5"
+uuid = "1"
 webbrowser = "1"

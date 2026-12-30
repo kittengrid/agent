@@ -24,7 +24,11 @@ pub async fn shutdown(
     State(state): State<Arc<AxumState>>,
     params: WithRejection<Json<ShutdownParams>, crate::api_error::ApiError>,
 ) -> Response {
-    if params.0.registration_id != state.registration_id {
+    if !state
+        .management
+        .as_ref()
+        .is_some_and(|verifier| params.0.registration_id == Some(verifier.registration_id()))
+    {
         return (
             StatusCode::CONFLICT,
             Json(serde_json::json!({"code":"agent_replaced"})),
@@ -61,18 +65,28 @@ mod test {
     use serde_json::json;
 
     #[tokio::test]
-    async fn stale_or_missing_shutdown_ids_cannot_stop_a_registered_agent() {
+    async fn even_the_current_id_cannot_authorize_unsigned_shutdown() {
+        use kittengrid_core::management::{Recipient, Verifier};
         use tower::ServiceExt;
         let current = uuid::Uuid::new_v4();
         let app = crate::router(crate::AxumState {
             services: std::sync::Arc::new(Default::default()),
             capabilities: Default::default(),
-            registration_id: Some(current),
+            management: Some(
+                Verifier::new(
+                    Recipient::Agent,
+                    "environment",
+                    current,
+                    "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=",
+                )
+                .unwrap(),
+            ),
             managed_services: true,
             shutdown: None,
         });
         for payload in [
             json!({"message":"old shutdown"}),
+            json!({"message":"current shutdown", "registration_id":current}),
             json!({"message":"old shutdown", "registration_id":uuid::Uuid::new_v4()}),
         ] {
             let request = axum::http::Request::builder()
@@ -82,7 +96,7 @@ mod test {
                 .body(axum::body::Body::from(payload.to_string()))
                 .unwrap();
             let response = app.clone().oneshot(request).await.unwrap();
-            assert_eq!(response.status(), StatusCode::CONFLICT);
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         }
     }
 
@@ -103,7 +117,7 @@ mod test {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 10)]
-    async fn shutdown() {
+    async fn unregistered_agents_do_not_accept_remote_shutdown() {
         let server_test = ServerTest::new(false).await;
 
         let response = server_test
@@ -114,8 +128,7 @@ mod test {
             .await
             .unwrap();
 
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(response.text().await.unwrap(), "{}");
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         assert!(server_test.services().stop().await.is_ok());
     }
 }

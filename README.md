@@ -85,6 +85,14 @@ Development environments do not need a repository, PR number, workflow run ID, o
 
 The API's startup instructions are honored as before: development registration requests service startup and no terminal by default. Explicit local startup flags continue to work. This existing-environment/CI invocation still manages configured processes; use `dev` for the expose-only workflow described above.
 
+## Management authentication
+
+Deploy the matching Rails backend **before** upgrading agents. Registration must return `environment_id`, `registration_id` and `management_public_key` (standard Base64 of the raw 32-byte Ed25519 public key). The agent pins that key in memory for the registration; a missing or invalid key fails startup. Use a trusted HTTPS backend outside local development. Restart agents after rotating the backend signing key.
+
+`POST /sys/shutdown` requires a Rails signature and the matching registration UUID in its JSON body. There is no unsigned fallback, even without a registration. `GET /sys/hello` remains available to probes. Browser `/public/` routes still require edge protection; do not expose the HTTP listener directly.
+
+The shared `kittengrid_core::management` Axum middleware binds the signature to the recipient type, public ID, registration UUID, method, original path and query, exact body digest, timestamp and nonce. Keep clocks synchronized (±30 seconds). All tunnels share a bounded replay cache. Requests over 1 MiB are rejected. The signing key is unrelated to OAuth, API keys and WireGuard.
+
 ## Registration declined for closed or merged requests
 
 If the registration API returns HTTP `409 Conflict`, the PR/MR is no longer open. The agent logs this as an expected outcome and exits successfully without publishing services, configuring tunnels, or starting services or a terminal. Explicit startup flags do not override this rejection. Other registration failures still exit with code `1`.

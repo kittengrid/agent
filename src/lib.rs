@@ -1,8 +1,9 @@
 use std::net::SocketAddr;
 
+use kittengrid_core::management::{authenticate, ManagementState, Verifier};
 use std::fmt;
 use std::sync::Arc;
-use tower_http::trace::{DefaultMakeSpan, TraceLayer};
+use tower_http::trace::TraceLayer;
 mod api_error;
 mod binary_utils;
 pub mod config;
@@ -66,9 +67,15 @@ impl Default for Capabilities {
 pub struct AxumState {
     services: Arc<crate::service::Services>,
     capabilities: Capabilities,
-    registration_id: Option<uuid::Uuid>,
+    management: Option<Verifier>,
     managed_services: bool,
     shutdown: Option<tokio_util::sync::CancellationToken>,
+}
+
+impl ManagementState for AxumState {
+    fn verifier(&self) -> Option<&Verifier> {
+        self.management.as_ref()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Copy)]
@@ -87,9 +94,19 @@ impl fmt::Display for HealthStatus {
 }
 
 pub fn router(state: AxumState) -> Router {
-    Router::new()
-        .route("/sys/hello", get(endpoints::sys::hello))
+    let state = Arc::new(state);
+    let management = Router::new()
         .route("/sys/shutdown", post(endpoints::sys::shutdown))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            authenticate::<AxumState>,
+        ));
+
+    // Only health probes and browser routes use the unsigned router. Browser
+    // authorization remains at the edge, not in the Rails signing protocol.
+    Router::new()
+        .merge(management)
+        .route("/sys/hello", get(endpoints::sys::hello))
         .route(
             "/public/capabilities",
             get(endpoints::public::capabilities::index),
@@ -115,25 +132,22 @@ pub fn router(state: AxumState) -> Router {
             "/public/services/{id}/start",
             post(endpoints::public::services::start),
         )
-        .with_state(Arc::new(state))
-        .layer(
-            TraceLayer::new_for_http()
-                .make_span_with(DefaultMakeSpan::default().include_headers(true)),
-        )
+        .with_state(state)
+        .layer(TraceLayer::new_for_http())
 }
 
 pub async fn launch(
     listener: tokio::net::TcpListener,
     services: Arc<crate::service::Services>,
     capabilities: Capabilities,
-    registration_id: Option<uuid::Uuid>,
+    management: Option<Verifier>,
     managed_services: bool,
     shutdown: Option<tokio_util::sync::CancellationToken>,
 ) {
     let state = AxumState {
         services,
         capabilities,
-        registration_id,
+        management,
         managed_services,
         shutdown,
     };

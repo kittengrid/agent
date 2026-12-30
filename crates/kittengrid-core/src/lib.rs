@@ -5,6 +5,7 @@ mod authn;
 mod credential_provider;
 mod logging;
 mod login;
+pub mod management;
 mod oauth;
 
 #[cfg(test)]
