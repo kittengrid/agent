@@ -48,12 +48,27 @@ pub(crate) struct AuthFile {
 #[serde(deny_unknown_fields)]
 pub(crate) struct OAuthCredentials {
     pub client_id: String,
+    // Existing sessions predate origin binding. Newly issued tokens record
+    // their issuer so a backend change cannot forward them to another server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub api_url: Option<String>,
     pub access_token: String,
     pub refresh_token: String,
     pub expires_at: u64,
 }
 
 impl OAuthCredentials {
+    pub(crate) fn check_backend(&self, backend: &url::Url) -> Result<(), AuthError> {
+        if self
+            .api_url
+            .as_deref()
+            .is_some_and(|url| url != backend.as_str())
+        {
+            return Err(failure("OAuth credentials belong to another backend; select the original --api-url or a different --auth-file"));
+        }
+        Ok(())
+    }
+
     pub(crate) fn check_client(&self, client_id: &str) -> Result<(), AuthError> {
         if self.client_id != client_id {
             return Err(AuthError::ClientMismatch);
@@ -219,6 +234,18 @@ pub(crate) fn check_login_target(path: &Path, client_id: &str) -> Result<(), Aut
         existing.check_client(client_id)?;
     }
     Ok(())
+}
+
+/// Only call after revocation, with the credential lock held. Do not remove
+/// a separately configured API key if the same file contained both kinds.
+pub(crate) fn remove_session(path: &Path, auth: &AuthFile) -> Result<(), AuthError> {
+    if auth.api_key.is_some() {
+        save(path, auth)
+    } else {
+        std::fs::remove_file(path).map_err(|_| {
+            failure("OAuth session revoked, but cannot remove the authentication file")
+        })
+    }
 }
 
 pub(crate) async fn save_login(path: &Path, oauth: OAuthCredentials) -> Result<(), AuthError> {

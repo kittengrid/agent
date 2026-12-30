@@ -10,7 +10,7 @@ This is usually ran automatically using the kittengrid/action GitHub Action.
 
 ## Rust workspace
 
-The agent is the root package. [`crates/kittengrid-core`](crates/kittengrid-core) provides login, credential storage, OAuth refresh, backend URL validation and logging without the agent's service runtime or `ttyd` build script. Each application supplies its own OAuth client ID and credential path. The agent still uses `kittengrid-agent` and its existing `authn.json`; it will not use, refresh or replace an OAuth session for a different client.
+The agent is the root package. [`crates/kittengrid-core`](crates/kittengrid-core) provides login, credential storage, OAuth refresh and revocation, backend URL validation and logging without the agent's service runtime or `ttyd` build script. Each application supplies its own OAuth client ID and credential path. The agent still uses `kittengrid-agent` and its existing `authn.json`; it will not use, refresh or replace an OAuth session for a different client.
 
 [`crates/kittenguard`](crates/kittenguard) provides userspace WireGuard and TCP forwarding without the agent's API client, authentication or build script. `KittenGuard::new` preserves the agent's tunnel-network policy. Management clients can use `KittenGuard::with_policy` with `SourcePolicy::GatewayOnly` to restrict WireGuard `AllowedIPs` to the gateway's tunnel IP (`/32`). Gateways must still block peer-to-peer forwarding before source NAT: a client cannot distinguish traffic rewritten to the same gateway IP. This is not application-level authorization.
 
@@ -156,7 +156,7 @@ Create a private file containing:
 }
 ```
 
-The file stores one active credential (an API key or OAuth login), with no endpoint selection or binding. Saved credentials apply to whichever `api_url` is configured through flags, environment, or YAML. When switching backends for development, supply the appropriate credentials explicitly or use a separate `--auth-file`.
+The file stores one active credential (an API key or OAuth login). New OAuth logins and refreshed sessions record the server origin and cannot be used with a different `api_url`. Legacy sessions without an origin remain usable; sign in again to bind them. API keys do not record an origin. When switching backends for development, use a separate `--auth-file`. Older binaries may require a new login after a downgrade.
 
 Credential priority is:
 
@@ -192,9 +192,9 @@ Operators must register/update the public client on the backend with `oauth:regi
 
 The public OAuth client ID is `kittengrid-agent`, and login waits up to 600 seconds for authorization. Timeout, denial, invalid state, or exchange failure leaves existing credentials untouched. Ctrl-C cancels the authorization wait. `login --no-auth-file` is rejected because there would be nowhere to save credentials.
 
-Successful login writes an `oauth` object containing `client_id`, `access_token`, `refresh_token`, and Unix-seconds `expires_at` to `authn.json`, replacing any saved API key (without revoking that API key on the backend). New parent directories are private on Unix and the credential file is `0600`. Explicit API keys in flags/environment/YAML still win; login warns when one is configured. Remove that override to use the OAuth session.
+Successful login writes an `oauth` object containing `client_id`, `api_url`, `access_token`, `refresh_token`, and Unix-seconds `expires_at` to `authn.json`, replacing any saved API key (without revoking that API key on the backend). New parent directories are private on Unix and the credential file is `0600`. Explicit API keys in flags/environment/YAML still win; login warns when one is configured. Remove that override to use the OAuth session.
 
-API requests use the saved access token and refresh it when within 60 seconds of expiry, including during long-running agent sessions. Refresh tokens rotate; a private `.lock` sidecar serializes refreshes across concurrent processes, and the credentials are reread after locking. Updates use an atomic private-file replacement. Failed refreshes are not retried blindly and do not overwrite saved credentials; run `login` again if the grant is no longer valid. OAuth requests and authenticated API requests do not follow redirects. No logout command is included yet.
+API requests use the saved access token and refresh it when within 60 seconds of expiry, including during long-running agent sessions. Refresh tokens rotate; a private `.lock` sidecar serializes refreshes across concurrent processes, and the credentials are reread after locking. Updates use an atomic private-file replacement. Failed refreshes are not retried blindly and do not overwrite saved credentials; run `login` again if the grant is no longer valid. OAuth requests and authenticated API requests do not follow redirects. The Agent does not expose a logout command. Other clients can use `AuthConfig::logout()` to revoke the saved OAuth pair under the same lock, without refreshing it. A failed revocation retains credentials for retry. API keys are not revoked.
 
 ## Project Settings
 
