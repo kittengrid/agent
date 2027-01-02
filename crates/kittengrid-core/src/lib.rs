@@ -30,7 +30,18 @@ pub struct AuthConfig<'a> {
     pub display_name: &'a str,
 }
 
-impl AuthConfig<'_> {
+impl<'a> AuthConfig<'a> {
+    /// CLI login and the runtime it embeds must refresh under the same OAuth client.
+    pub fn cli(api_url: &'a str, api_key: &'a str, auth_file: &'a Path) -> Self {
+        Self {
+            api_url,
+            api_key,
+            auth_file,
+            client_id: "kittengrid-cli",
+            display_name: "Kittengrid CLI",
+        }
+    }
+
     /// Validate the API origin without including the input in error messages.
     pub fn backend(&self) -> Result<Url, AuthError> {
         let url = Url::parse(self.api_url).map_err(|_| AuthError::InvalidApiUrl)?;

@@ -21,6 +21,7 @@ pub struct KittengridApi {
     client: reqwest::Client,
     config: Config,
     pub(crate) management: Verifier,
+    development: bool,
     expose_only: bool,
     replaced: tokio_util::sync::CancellationToken,
 }
@@ -94,6 +95,14 @@ pub async fn from_development_registration(
     register(config, true).await
 }
 
+fn credentials(config: &Config, development: bool) -> kittengrid_core::AuthConfig<'_> {
+    if development {
+        kittengrid_core::AuthConfig::cli(&config.api_url, &config.api_key, &config.auth_file)
+    } else {
+        config.credentials()
+    }
+}
+
 async fn register(
     config: &Config,
     development: bool,
@@ -101,8 +110,7 @@ async fn register(
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    let bearer = config
-        .credentials()
+    let bearer = credentials(config, development)
         .bearer()
         .await
         .map_err(|error| KittengridApiError::AuthenticationError(error.to_string()))?;
@@ -154,6 +162,7 @@ async fn register(
                         api_url: config.api_url.clone(),
                         client,
                         management,
+                        development,
                         expose_only: false,
                         replaced: tokio_util::sync::CancellationToken::new(),
                     },
@@ -494,9 +503,7 @@ impl KittengridApi {
         if self.replaced.is_cancelled() {
             return Err(KittengridApiError::AgentReplaced);
         }
-        let bearer = self
-            .config
-            .credentials()
+        let bearer = credentials(&self.config, self.development)
             .bearer()
             .await
             .map_err(|error| KittengridApiError::AuthenticationError(error.to_string()))?;

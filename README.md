@@ -39,30 +39,7 @@ The agent can authenticate with either an organization API key or a user OAuth t
 
 ## Local development
 
-Define services with names and ports in `kittengrid.yaml`, start them normally, then run:
-
-```bash
-kittengrid-agent dev                    # Discover Git origin; reuse this checkout/branch
-kittengrid-agent dev --name my-feature  # Find/create this name for the same owner
-kittengrid-agent dev --no-browser       # Print login URL; retain localhost callback
-kittengrid-agent dev --manual           # Copy/paste login, without a callback listener
-kittengrid-agent dev --start-services   # Explicitly opt into process management
-kittengrid-agent dev --auth none        # Allow anyone to access the published services
-```
-
-`dev` authenticates when necessary, resolves the project, allocates/reuses an environment, registers the agent, publishes service URLs, and stays running. By default it **never starts, restarts, stops, or kills service processes**, including on Ctrl-C or replacement. Backend and YAML/CI startup instructions cannot opt it into process management; only `dev --start-services` does. Terminal startup is disabled. Development services require organization membership by default, even if the project YAML opts previews into public access. Run `dev --auth none` only for services you intend to share publicly. Public process start/stop controls return `409 externally_managed` in expose-only mode; use your own terminal for service logs and process management.
-
-Missing/expired OAuth credentials trigger login interactively. In unattended sessions, run `login` first or explicitly select `--manual` / `--no-browser`; the agent does not silently start an interactive flow. Explicit API keys retain precedence.
-
-All tunnels run **entirely in userspace**, using GotaTun for WireGuard and smoltcp for TCP/IP.
-
-Project selection uses an explicit `--project-id` first (no Git required), then `--repository`, then configured `vcs_provider` + `project_vcs_path`, otherwise the selected Git remote in the current checkout. Default remote: `origin`. Git inspection is local/read-only, expands `url.*.insteadOf` aliases, and never fetches or prompts for Git credentials. GitHub/GitLab SSH and HTTPS remotes normalize to provider/path, with embedded credentials discarded; nested GitLab groups are supported. Unknown SSH aliases/self-hosted hosts require explicit project identity, for example `--vcs-provider gitlab --project-vcs-path group/app`, or `--project-id`. The two VCS settings also support existing YAML/environment configuration.
-
-Options include `--remote upstream`, `--repository git@github.com:team/app.git`, and `--project-id <project-public-id>`, with `KITTENGRID_DEV_NAME`, `KITTENGRID_PROJECT_ID`, `KITTENGRID_REPOSITORY`, and `KITTENGRID_GIT_REMOTE` equivalents. `--project-id` and `--repository` cannot be combined. Global flags such as `--api-url` and `--auth-file` work before or after `dev`. The project must already exist in the authenticated organization; the command does not import projects. OAuth uses current browser-equivalent repository visibility; API keys have organization-wide project access.
-
-Without `--name`, the backend generates `<nickname>-<10 random hex characters>` for OAuth or `<organization-slug>-<random>` for API keys, without a redundant repository component. Unnamed runs reuse the environment recorded in global `kittengrid-agent/workspaces.json` (`~/.config/kittengrid-agent/workspaces.json` on Linux and `~/Library/Application Support/kittengrid-agent/workspaces.json` on macOS), keyed by a structured hash of canonical checkout path, normalized repository identity, and branch (detached HEAD uses its commit). The readable identity and environment public ID are retained; there is no repo-local state or Git-ignore modification. Concurrent startup uses a file lock and atomic writes; a cached environment returning `404` is reallocated. `--workspaces-file` / `KITTENGRID_WORKSPACES_FILE` overrides the mapping path, independently of settings and credentials. Explicit names normalize to lowercase URL-safe slugs of 1–63 characters and are unique within the project. Named reuse only succeeds for the same owner: OAuth environments belong to the token user; API-key environments are organization-owned and shared across that organization's API keys. Another owner's name fails rather than silently taking over. Allocation/name lookup itself does not reset services or the active registration. Starting `dev` then registers a new generation: the latest registration replaces the previous agent, without killing externally managed processes.
-
-The backend requires the project-association migration and metadata lookup endpoints. Existing standalone environment-ID registration remains supported. `dev` disables traffic-based inactivity shutdown and sends heartbeats; Ctrl-C marks the environment sleeping while preserving it for reuse. Hard-kill/crash cleanup and automatic record pruning remain separate work. Organization-owned project environments prevent migration rollback until removed or assigned valid user owners.
+Use [`kittengrid dev`](https://github.com/kittengrid/cli#local-development) to share local services. The CLI embeds this library without the `terminal` feature; it needs neither an Agent installation nor ttyd. The standalone Agent still handles CI previews and existing environment IDs.
 
 ## Registering an existing environment
 
@@ -83,7 +60,7 @@ The environment must already exist and belong to the API key's organization. The
 
 Development environments do not need a repository, PR number, workflow run ID, or commit SHA. Empty SHA values are omitted when publishing services. For a PR preview registered by environment ID, still supply `KITTENGRID_WORKFLOW_RUN_ID` for CI startup authorization and `KITTENGRID_LAST_COMMIT_SHA` for preview-link publication. Both identity modes use `/api/v1/agents/environment` for runtime updates. All backend requests use the `/api/v1` API with API-key authentication. The configured API URL remains the server origin (without `/api/v1`). This requires a backend exposing the versioned API; there is no fallback to unversioned endpoints.
 
-The API's startup instructions are honored as before: development registration requests service startup and no terminal by default. Explicit local startup flags continue to work. This existing-environment/CI invocation still manages configured processes; use `dev` for the expose-only workflow described above.
+The API's startup instructions are honored as before: development registration requests service startup and no terminal by default. Explicit local startup flags continue to work. This existing-environment/CI invocation still manages configured processes; use `kittengrid dev` for the expose-only workflow.
 
 ## Management authentication
 
@@ -101,7 +78,7 @@ If the registration API returns HTTP `409 Conflict`, the PR/MR is no longer open
 
 The agent loads optional global settings and a project YAML file, then applies environment variables and command-line flags.
 
-The API URL defaults to `https://app.kittengrid.com` for all commands, including `dev` and `login`. Override it with `--api-url`, `KITTENGRID_API_URL`, or YAML `api_url` when using another backend.
+The API URL defaults to `https://app.kittengrid.com` for all commands, including `login`. Override it with `--api-url`, `KITTENGRID_API_URL`, or YAML `api_url` when using another backend.
 
 ## Settings Precedence
 
@@ -198,7 +175,7 @@ API requests use the saved access token and refresh it when within 60 seconds of
 
 ## Project Settings
 
-For preview deployments, set `auth: none` in the project YAML to make published application services public. Omit `auth` or set `auth: kittengrid` to require organization membership. This setting does not expose the agent or the built-in terminal, and cannot be set in global YAML. For local sharing use `dev --auth none` instead.
+For preview deployments, set `auth: none` in the project YAML to make published application services public. Omit `auth` or set `auth: kittengrid` to require organization membership. This setting does not expose the agent or the built-in terminal, and cannot be set in global YAML. For local sharing use `kittengrid dev --auth none` instead.
 
 By default, the agent looks for `kittengrid.yml` and then `kittengrid.yaml` in the current directory, using only the first file found. Use `--config path/to/config.yml` or `KITTENGRID_CONFIG_PATH` to select it explicitly; the flag takes priority over the environment variable. A selected file that cannot be opened or parsed produces a path-specific error and exits with code `1` before registration or service startup, without falling back to another file. When neither project default exists, global/CLI/environment-only configuration remains supported.
 

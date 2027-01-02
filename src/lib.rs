@@ -5,18 +5,16 @@ use std::fmt;
 use std::sync::Arc;
 use tower_http::trace::TraceLayer;
 mod api_error;
+#[cfg(feature = "terminal")]
 mod binary_utils;
 pub mod config;
 pub mod data_dir;
-pub mod dev;
-pub mod development;
 mod endpoints;
 pub mod kittengrid_api;
 pub mod login;
 pub mod process_controller;
 pub use kittengrid_core::repository;
 pub mod utils;
-mod workspaces;
 use axum::{
     routing::{get, post},
     Router,
@@ -24,6 +22,7 @@ use axum::{
 pub mod kittengrid_agent;
 pub mod persisted_buf_reader_broadcaster;
 pub mod service;
+#[cfg(feature = "terminal")]
 pub mod ttyd;
 
 // Preserve the agent's public tunnel API for existing callers.

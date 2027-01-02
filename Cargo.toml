@@ -9,6 +9,10 @@ edition = "2021"
 default-run = "kittengrid-agent"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+[features]
+default = ["terminal"]
+terminal = ["dep:reqwest"]
+
 [lib]
 name = "lib"
 path = "src/lib.rs"
@@ -16,6 +20,7 @@ path = "src/lib.rs"
 [[bin]]
 name = "kittengrid-agent"
 path = "src/main.rs"
+required-features = ["terminal"]
 
 [[bin]]
 name = "log-generator"
@@ -51,7 +56,6 @@ once_cell = "1.21"
 thiserror = "2.0"
 tempfile = "3.27"
 url = "2.5"
-sha2 = "0.11"
 arc-swap = "1.9"
 reqwest = { version = "0.13", default-features = false, features = ["json", "blocking", "query", "rustls"] }
 tracing = "0.1.44"
@@ -59,7 +63,6 @@ tracing-subscriber = "0.3.23"
 tracing-appender = "0.2.5"
 futures = "0.3.32"
 regex = "1"
-filelock = { version = "0.7", features = ["tokio"] }
 
 [dependencies.uuid]
 version = "1.23.1"
@@ -72,9 +75,9 @@ features = [
 
 [dev-dependencies]
 base64 = "0.22.1"
-ed25519-dalek = "3"
+sha2 = "0.11"
 libc = "0.2.186"
 tempfile = "3"
 
 [build-dependencies]
-reqwest = { version = "0.13", default-features = false, features = ["json", "blocking", "rustls"] }
+reqwest = { optional = true, version = "0.13", default-features = false, features = ["json", "blocking", "rustls"] }

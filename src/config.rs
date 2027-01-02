@@ -52,13 +52,7 @@ static CONFIG: Lazy<ParsedConfig> = Lazy::new(|| {
         use clap::{CommandFactory, FromArgMatches};
         // Root settings are also accepted after `login`.
         let matches = Args::command()
-            .mut_args(|arg| {
-                if arg.get_id() == "start_services" {
-                    arg
-                } else {
-                    arg.global(true)
-                }
-            })
+            .mut_args(|arg| arg.global(true))
             .get_matches();
         args = Args::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
     }
@@ -148,7 +142,7 @@ fn process_args(args: &mut Args) -> Result<Config, ConfigError> {
     config.update(&mut args.config);
     let explicit_auth_file = !config.auth_file.as_os_str().is_empty();
     // Use the hosted platform unless a configuration layer selected another
-    // backend. This also makes `dev` usable without a separate global config.
+    // backend.
     if config.api_url.is_empty() {
         config.api_url = DEFAULT_API_URL.to_owned();
     }
@@ -160,7 +154,7 @@ fn process_args(args: &mut Args) -> Result<Config, ConfigError> {
     if args.no_auth_file {
         config.auth_file.clear();
     }
-    if !matches!(&args.command, Some(Command::Login(_) | Command::Dev(_)))
+    if args.command.is_none()
         && !args.no_auth_file
         && config.api_key.is_empty()
         && !config.auth_file.as_os_str().is_empty()
@@ -185,8 +179,6 @@ pub fn get_command() -> Option<&'static Command> {
 pub enum Command {
     /// Authorize this agent through your browser.
     Login(crate::login::LoginOptions),
-    /// Run a local development environment; expose existing services by default.
-    Dev(crate::dev::DevOptions),
 }
 // Inspiration from https://stackoverflow.com/questions/55133351/is-there-a-way-to-get-clap-to-use-default-values-from-a-file
 
@@ -555,7 +547,7 @@ mod test {
 
     #[test]
     fn defaults_to_hosted_api() {
-        for command in [None, Some("dev"), Some("login")] {
+        for command in [None, Some("login")] {
             let mut argv = vec!["kittengrid-agent", "--no-global-config", "--no-auth-file"];
             argv.extend(command);
             let mut args = Args::parse_from(argv);

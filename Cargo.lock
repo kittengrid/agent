@@ -1492,8 +1492,6 @@ dependencies = [
  "clap",
  "clap-serde-derive",
  "dirs",
- "ed25519-dalek",
- "filelock",
  "futures",
  "futures-util",
  "kittengrid-core",

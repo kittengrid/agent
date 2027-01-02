@@ -1,11 +1,14 @@
-use std::env;
-use std::fs;
-use std::path::PathBuf;
-use std::process::Command;
+#[cfg(not(feature = "terminal"))]
+fn main() {}
 
-use reqwest::blocking::get;
-
+#[cfg(feature = "terminal")]
 fn main() {
+    use std::env;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    use reqwest::blocking::get;
     let arch =
         env::var("CARGO_CFG_TARGET_ARCH").expect("Cargo did not provide target architecture");
     let target_os = env::var("CARGO_CFG_TARGET_OS").expect("Cargo did not provide target OS");
@@ -51,36 +54,36 @@ fn main() {
 
     println!("cargo:rustc-env=TTYD={}", dest_bin_path.display());
     println!("cargo:rerun-if-changed=build.rs");
-}
 
-fn macos_ttyd() -> PathBuf {
-    if let Some(path) = env::var_os("TTYD_BIN") {
-        let path = PathBuf::from(path);
-        if path.is_file() {
-            return path;
+    fn macos_ttyd() -> PathBuf {
+        if let Some(path) = env::var_os("TTYD_BIN") {
+            let path = PathBuf::from(path);
+            if path.is_file() {
+                return path;
+            }
+            panic!("TTYD_BIN does not name a file: {}", path.display());
         }
-        panic!("TTYD_BIN does not name a file: {}", path.display());
-    }
 
-    let output = Command::new("which")
-        .arg("ttyd")
-        .output()
-        .expect("Failed to search PATH for ttyd");
-    if output.status.success() {
-        let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
-        if path.is_file() {
-            return path;
+        let output = Command::new("which")
+            .arg("ttyd")
+            .output()
+            .expect("Failed to search PATH for ttyd");
+        if output.status.success() {
+            let path = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
+            if path.is_file() {
+                return path;
+            }
         }
-    }
 
-    panic!(
+        panic!(
         "A native ttyd binary is required when building for macOS. Install it with `brew install ttyd`, or set TTYD_BIN=/path/to/ttyd"
     );
-}
+    }
 
-fn arch_to_file_arch(arch: &str) -> &str {
-    match arch {
-        "x86_64" => "i686",
-        other => other,
+    fn arch_to_file_arch(arch: &str) -> &str {
+        match arch {
+            "x86_64" => "i686",
+            other => other,
+        }
     }
 }
