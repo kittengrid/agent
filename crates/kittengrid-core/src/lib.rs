@@ -44,20 +44,26 @@ impl<'a> AuthConfig<'a> {
 
     /// Validate the API origin without including the input in error messages.
     pub fn backend(&self) -> Result<Url, AuthError> {
-        let url = Url::parse(self.api_url).map_err(|_| AuthError::InvalidApiUrl)?;
-        if !matches!(url.scheme(), "http" | "https")
-            || url.host_str().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.path() != "/"
-            || url.query().is_some()
-            || url.fragment().is_some()
-        {
-            return Err(AuthError::InvalidApiUrl);
-        }
-        Ok(url)
+        backend_url(self.api_url)
     }
+}
 
+pub fn backend_url(api_url: &str) -> Result<Url, AuthError> {
+    let url = Url::parse(api_url).map_err(|_| AuthError::InvalidApiUrl)?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(AuthError::InvalidApiUrl);
+    }
+    Ok(url)
+}
+
+impl AuthConfig<'_> {
     fn oauth_backend(&self) -> Result<Url, AuthError> {
         let url = self.backend()?;
         let local = matches!(url.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"));

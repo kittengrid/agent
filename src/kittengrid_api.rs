@@ -95,12 +95,20 @@ pub async fn from_development_registration(
     register(config, true).await
 }
 
-fn credentials(config: &Config, development: bool) -> kittengrid_core::AuthConfig<'_> {
-    if development {
-        kittengrid_core::AuthConfig::cli(&config.api_url, &config.api_key, &config.auth_file)
-    } else {
-        config.credentials()
+async fn bearer(config: &Config, development: bool) -> Result<String, KittengridApiError> {
+    if !development {
+        if config.api_key.is_empty() || config.api_key.starts_with("kttngrd_oauth_") {
+            return Err(KittengridApiError::AuthenticationError(
+                "The standalone Agent requires an organization API key".into(),
+            ));
+        }
+        return Ok(config.api_key.clone());
     }
+    // Only the CLI embeds the development runtime. Resolve its rotating credentials per request.
+    kittengrid_core::AuthConfig::cli(&config.api_url, &config.api_key, &config.auth_file)
+        .bearer()
+        .await
+        .map_err(|error| KittengridApiError::AuthenticationError(error.to_string()))
 }
 
 async fn register(
@@ -110,10 +118,7 @@ async fn register(
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    let bearer = credentials(config, development)
-        .bearer()
-        .await
-        .map_err(|error| KittengridApiError::AuthenticationError(error.to_string()))?;
+    let bearer = bearer(config, development).await?;
     let mut payload: serde_json::Map<String, serde_json::Value> = agent_identity(config)
         .into_iter()
         .map(|(key, value)| (key.to_string(), serde_json::json!(value)))
@@ -503,10 +508,7 @@ impl KittengridApi {
         if self.replaced.is_cancelled() {
             return Err(KittengridApiError::AgentReplaced);
         }
-        let bearer = credentials(&self.config, self.development)
-            .bearer()
-            .await
-            .map_err(|error| KittengridApiError::AuthenticationError(error.to_string()))?;
+        let bearer = bearer(&self.config, self.development).await?;
         Ok(request
             .bearer_auth(bearer)
             .query(&agent_identity(&self.config))
@@ -561,6 +563,7 @@ mod test {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let config = Config {
             api_url: format!("http://{}", listener.local_addr().unwrap()),
+            api_key: "test-key".into(),
             ..Config::default()
         };
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });

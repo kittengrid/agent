@@ -30,40 +30,23 @@ pub(crate) enum ConfigError {
     Authentication(#[from] kittengrid_core::AuthError),
 }
 
-struct ParsedConfig {
-    config: Config,
-    command: Option<Command>,
-}
-
-// Returns a reference to a lazily created Config object.
-// TODO: FIX TESTS ARGUMENTS
-static CONFIG: Lazy<ParsedConfig> = Lazy::new(|| {
-    let mut args;
-
-    if cfg!(test) {
-        args = Args::parse_from([
+static CONFIG: Lazy<Config> = Lazy::new(|| {
+    let mut args = if cfg!(test) {
+        Args::parse_from([
             "kittengrid-agent",
             "--no-global-config",
             "--no-auth-file",
             "--config",
             "kittengrid.test.yml",
-        ]);
+        ])
     } else {
-        use clap::{CommandFactory, FromArgMatches};
-        // Root settings are also accepted after `login`.
-        let matches = Args::command()
-            .mut_args(|arg| arg.global(true))
-            .get_matches();
-        args = Args::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
-    }
-
-    let command = args.command.clone();
-    let config = process_args(&mut args).unwrap_or_else(|error| {
+        Args::parse()
+    };
+    process_args(&mut args).unwrap_or_else(|error| {
         // Configuration is loaded before the logger is initialized.
         eprintln!("{error}");
         std::process::exit(1);
-    });
-    ParsedConfig { config, command }
+    })
 });
 
 /// Directory for user-specific agent state, following platform conventions.
@@ -147,18 +130,14 @@ fn process_args(args: &mut Args) -> Result<Config, ConfigError> {
         config.api_url = DEFAULT_API_URL.to_owned();
     }
     config.set_defaults_if_missing();
-    config.credentials().backend()?;
+    kittengrid_core::backend_url(&config.api_url)?;
 
     // Saved credentials are a fallback, never an override of explicitly
     // configured keys. An unused auth file is not opened or validated.
     if args.no_auth_file {
         config.auth_file.clear();
     }
-    if args.command.is_none()
-        && !args.no_auth_file
-        && config.api_key.is_empty()
-        && !config.auth_file.as_os_str().is_empty()
-    {
+    if !args.no_auth_file && config.api_key.is_empty() && !config.auth_file.as_os_str().is_empty() {
         if let Some(api_key) = kittengrid_core::load_api_key(&config.auth_file, explicit_auth_file)?
         {
             config.api_key = api_key;
@@ -168,17 +147,7 @@ fn process_args(args: &mut Args) -> Result<Config, ConfigError> {
 }
 
 pub fn get_config() -> &'static Config {
-    &CONFIG.config
-}
-
-pub fn get_command() -> Option<&'static Command> {
-    CONFIG.command.as_ref()
-}
-
-#[derive(clap::Subcommand, Clone)]
-pub enum Command {
-    /// Authorize this agent through your browser.
-    Login(crate::login::LoginOptions),
+    &CONFIG
 }
 // Inspiration from https://stackoverflow.com/questions/55133351/is-there-a-way-to-get-clap-to-use-default-values-from-a-file
 
@@ -201,25 +170,12 @@ pub struct Args {
     #[arg(long)]
     no_auth_file: bool,
 
-    #[command(subcommand)]
-    pub command: Option<Command>,
-
     /// Rest of arguments
     #[clap(flatten)]
     pub config: <Config as ClapSerde>::Opt,
 }
 
 impl Config {
-    pub(crate) fn credentials(&self) -> kittengrid_core::AuthConfig<'_> {
-        kittengrid_core::AuthConfig {
-            api_url: &self.api_url,
-            api_key: &self.api_key,
-            auth_file: &self.auth_file,
-            client_id: "kittengrid-agent",
-            display_name: "Kittengrid Agent",
-        }
-    }
-
     fn set_defaults_if_missing(&mut self) -> &mut Self {
         if self.log_level.is_empty() {
             self.log_level = "info".to_string();
@@ -397,7 +353,6 @@ mod test {
             global_config_path: None,
             no_global_config: true,
             no_auth_file: true,
-            command: None,
             config: <Config as ClapSerde>::Opt::default(),
         }
     }
@@ -547,12 +502,15 @@ mod test {
 
     #[test]
     fn defaults_to_hosted_api() {
-        for command in [None, Some("login")] {
-            let mut argv = vec!["kittengrid-agent", "--no-global-config", "--no-auth-file"];
-            argv.extend(command);
-            let mut args = Args::parse_from(argv);
-            let config = process_args(&mut args).unwrap();
-            assert_eq!(config.api_url, DEFAULT_API_URL);
+        let mut args =
+            Args::parse_from(["kittengrid-agent", "--no-global-config", "--no-auth-file"]);
+        assert_eq!(process_args(&mut args).unwrap().api_url, DEFAULT_API_URL);
+    }
+
+    #[test]
+    fn developer_commands_are_not_agent_subcommands() {
+        for command in ["dev", "login"] {
+            assert!(Args::try_parse_from(["kittengrid-agent", command]).is_err());
         }
     }
 

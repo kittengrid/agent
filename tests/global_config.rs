@@ -344,7 +344,9 @@ async fn missing_discovered_global_file_is_optional_but_malformed_file_is_not() 
             );
         }
         let api_url = harness.api_url.clone();
-        let (output, registration) = harness.run(&["--api-url", &api_url], &[]).await;
+        let (output, registration) = harness
+            .run(&["--api-url", &api_url, "--api-key", "test-key"], &[])
+            .await;
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(registration.is_none(), malformed);
         let logs = String::from_utf8_lossy(&output.stderr);

@@ -10,7 +10,7 @@ This is usually ran automatically using the kittengrid/action GitHub Action.
 
 ## Rust workspace
 
-The agent is the root package. [`crates/kittengrid-core`](crates/kittengrid-core) provides login, credential storage, OAuth refresh and revocation, backend URL validation, Git repository discovery and logging without the agent's service runtime or `ttyd` build script. Each application supplies its own OAuth client ID and credential path. The agent still uses `kittengrid-agent` and its existing `authn.json`; it will not use, refresh or replace an OAuth session for a different client.
+The agent is the root package. [`crates/kittengrid-core`](crates/kittengrid-core) provides login, credential storage, OAuth refresh and revocation, backend URL validation, Git repository discovery and logging without the agent's service runtime or `ttyd` build script. Only the CLI and Kitten use OAuth. The standalone Agent accepts organization API keys only.
 
 [`crates/kittenguard`](crates/kittenguard) provides userspace WireGuard and TCP forwarding without the agent's API client, authentication or build script. `KittenGuard::new` preserves the agent's tunnel-network policy. Management clients can use `KittenGuard::with_policy` with `SourcePolicy::GatewayOnly` to restrict WireGuard `AllowedIPs` to the gateway's tunnel IP (`/32`). Gateways must still block peer-to-peer forwarding before source NAT: a client cannot distinguish traffic rewritten to the same gateway IP. This is not application-level authorization.
 
@@ -32,10 +32,7 @@ cargo test --locked --workspace          # agent and both shared crates
 
 # Authentication
 
-The agent can authenticate with either an organization API key or a user OAuth token.
-
-- **API key:** Use an API key for CI, shared environments, and other unattended or organization-level workloads. Supply it with `--api-key`, `KITTENGRID_API_KEY`, or configuration as described below. Keep API keys in your CI secret store and avoid committing them.
-- **OAuth token:** For a local developer environment, run `kittengrid-agent login` to authorize with your user account. The login command obtains and saves an OAuth session so subsequent local agent runs can authenticate without an API key. Login options and saved-credential behavior are described below.
+Supply an organization API key with `KITTENGRID_API_KEY`, `--api-key`, or configuration as described below. Keep API keys in your CI secret store and avoid committing them. The Agent does not log in, use or refresh saved OAuth sessions.
 
 ## Local development
 
@@ -78,7 +75,7 @@ If the registration API returns HTTP `409 Conflict`, the PR/MR is no longer open
 
 The agent loads optional global settings and a project YAML file, then applies environment variables and command-line flags.
 
-The API URL defaults to `https://app.kittengrid.com` for all commands, including `login`. Override it with `--api-url`, `KITTENGRID_API_URL`, or YAML `api_url` when using another backend.
+The API URL defaults to `https://app.kittengrid.com`. Override it with `--api-url`, `KITTENGRID_API_URL`, or YAML `api_url` when using another backend.
 
 ## Settings Precedence
 
@@ -119,7 +116,7 @@ kittengrid-agent --global-config /path/to/global.yaml --config ./kittengrid.yaml
 
 `--no-global-config` disables global settings entirely, including a file selected through `--global-config` or `KITTENGRID_GLOBAL_CONFIG`. This is useful for isolated CI jobs. A missing automatically discovered global file is normal and ignored; an explicitly selected missing file, unreadable file, or malformed YAML fails before any API requests or service startup. Empty files are empty settings layers. The agent does not create or rewrite this file. Settings are read once at startup; edits apply to subsequent runs.
 
-An existing `api_key` setting can also be supplied globally, but then applies to all projects unless overridden. Treat any file containing secrets as private (`chmod 600` on Unix), never commit it, and take care when projects target different backends. Startup configuration dumps redact `api_key` and every service `env` value, while keeping other settings and environment-variable names visible. Command/argument strings are logged as provided, so use environment variables rather than command arguments for service secrets. Prefer the separate `authn.json` file below for saved API keys. OAuth login and rotating refresh-token persistence are supported as described below.
+An existing `api_key` setting can also be supplied globally, but then applies to all projects unless overridden. Treat any file containing secrets as private (`chmod 600` on Unix), never commit it, and take care when projects target different backends. Startup configuration dumps redact `api_key` and every service `env` value, while keeping other settings and environment-variable names visible. Command/argument strings are logged as provided, so use environment variables rather than command arguments for service secrets. Prefer the separate `authn.json` file below for saved API keys.
 
 ## Saved Authentication (`authn.json`)
 
@@ -133,12 +130,12 @@ Create a private file containing:
 }
 ```
 
-The file stores one active credential (an API key or OAuth login). New OAuth logins and refreshed sessions record the server origin and cannot be used with a different `api_url`. Legacy sessions without an origin remain usable; sign in again to bind them. API keys do not record an origin. When switching backends for development, use a separate `--auth-file`. Older binaries may require a new login after a downgrade.
+API keys do not record an origin. When switching backends, use a separate `--auth-file`.
 
 Credential priority is:
 
 ```text
---api-key > KITTENGRID_API_KEY > project YAML api_key > global YAML api_key > authn.json api_key > authn.json OAuth
+--api-key > KITTENGRID_API_KEY > project YAML api_key > global YAML api_key > authn.json api_key
 ```
 
 A nonempty configured key wins; in that case the saved file is not opened or validated, even if explicitly selected. An empty configured key allows the saved-key fallback.
@@ -147,31 +144,7 @@ Use `--auth-file PATH`, `KITTENGRID_AUTH_FILE`, or the YAML `auth_file: /path/to
 
 A missing discovered authentication file is optional. When saved credentials are needed, an explicitly selected missing file, unreadable file, invalid JSON, unsupported/missing fields, or invalid key fails before registration. Empty files are invalid, unlike empty YAML settings layers. Errors report the file and location without echoing JSON values or credentials.
 
-On Unix, the file must have no group/other permissions: run `chmod 600 /path/to/authn.json` (read-only `0400` also works). Keep its parent directory private. On Windows, protect the file with your user account's ACLs; the agent does not validate Windows ACLs. This is plaintext secret storage: never commit it. API-key files are read without rewriting them. OAuth login replaces the saved credential with an OAuth session, and refresh updates that session atomically using a private file. Configuration logging never includes saved OAuth secrets; API keys remain redacted.
-
-## User Login
-
-```bash
-kittengrid-agent login                  # Open the default OS browser + localhost callback
-kittengrid-agent login --no-browser     # Print the URL; still receive a localhost callback
-kittengrid-agent login --manual         # Print the URL; paste the browser's JSON handoff
-```
-
-`--manual` never opens a browser or starts a localhost server, and can be combined with `--no-browser`. Use it when the browser runs on a different machine from the terminal. `--no-browser` alone still requires the browser to reach the agent's temporary `127.0.0.1` listener. Every mode prints the authorization URL as a fallback, uses PKCE S256 and a random state, and requires explicit browser consent. Only copy the handoff into the login command you started; never paste access/refresh tokens.
-
-The API URL comes from the usual settings hierarchy. OAuth requires HTTPS, except for HTTP localhost development servers. Root settings can appear before or after `login`, for example:
-
-```bash
-kittengrid-agent login --manual --api-url https://app.kittengrid.com --auth-file /private/authn.json
-```
-
-Operators must register/update the public client on the backend with `oauth:register_agent`. It registers the dynamic-port loopback callback and the backend's `/oauth/manual` handoff page. The manual page only displays the short-lived code and state; PKCE verification still happens at the token endpoint. Existing backend registrations must be updated before using manual login.
-
-The public OAuth client ID is `kittengrid-agent`, and login waits up to 600 seconds for authorization. Timeout, denial, invalid state, or exchange failure leaves existing credentials untouched. Ctrl-C cancels the authorization wait. `login --no-auth-file` is rejected because there would be nowhere to save credentials.
-
-Successful login writes an `oauth` object containing `client_id`, `api_url`, `access_token`, `refresh_token`, and Unix-seconds `expires_at` to `authn.json`, replacing any saved API key (without revoking that API key on the backend). New parent directories are private on Unix and the credential file is `0600`. Explicit API keys in flags/environment/YAML still win; login warns when one is configured. Remove that override to use the OAuth session.
-
-API requests use the saved access token and refresh it when within 60 seconds of expiry, including during long-running agent sessions. Refresh tokens rotate; a private `.lock` sidecar serializes refreshes across concurrent processes, and the credentials are reread after locking. Updates use an atomic private-file replacement. Failed refreshes are not retried blindly and do not overwrite saved credentials; run `login` again if the grant is no longer valid. OAuth requests and authenticated API requests do not follow redirects. The Agent does not expose a logout command. Other clients can use `AuthConfig::logout()` to revoke the saved OAuth pair under the same lock, without refreshing it. A failed revocation retains credentials for retry. API keys are not revoked.
+On Unix, the file must have no group/other permissions: run `chmod 600 /path/to/authn.json` (read-only `0400` also works). Keep its parent directory private. On Windows, protect the file with your user account's ACLs; the agent does not validate Windows ACLs. This is plaintext secret storage: never commit it. API-key files are read without rewriting them.
 
 ## Project Settings
 

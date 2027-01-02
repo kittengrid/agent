@@ -245,6 +245,23 @@ async fn saved_key_is_independent_of_the_configured_backend() {
 }
 
 #[tokio::test]
+async fn standalone_agent_rejects_saved_oauth_and_tokens_supplied_as_keys() {
+    for args in [vec![], vec!["--api-key", "kttngrd_oauth_at_test"]] {
+        let mut harness = Harness::new().await;
+        let path = harness.path("xdg/kittengrid-agent/authn.json");
+        let original = r#"{"oauth":{"client_id":"kittengrid-agent","access_token":"kttngrd_oauth_at_test","refresh_token":"test-refresh","expires_at":4294967295}}"#;
+        harness.write(&path, original);
+        let (output, authorization) = harness.run(&args, &[]).await;
+        assert!(!output.status.success());
+        assert!(authorization.is_none());
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("requires an organization API key")
+        );
+        assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+    }
+}
+
+#[tokio::test]
 async fn explicit_opt_out_skips_even_a_malformed_selected_file() {
     let mut harness = Harness::new().await;
     let path = harness.path("authn.json");
@@ -255,8 +272,10 @@ async fn explicit_opt_out_skips_even_a_malformed_selected_file() {
             &[],
         )
         .await;
-    assert!(authorization.is_some());
-    assert!(!String::from_utf8_lossy(&output.stderr).contains("private-secret"));
+    assert!(authorization.is_none());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("requires an organization API key"));
+    assert!(!error.contains("private-secret"));
 }
 
 #[cfg(unix)]
@@ -306,10 +325,11 @@ async fn defaults_to_home_config_directory_without_an_absolute_xdg_directory() {
 
 #[cfg(target_os = "linux")]
 #[tokio::test]
-async fn missing_discovered_authn_is_optional_and_does_not_create_a_file() {
+async fn missing_credentials_fail_without_registering_or_creating_a_file() {
     let mut harness = Harness::new().await;
     let path = harness.path("xdg/kittengrid-agent/authn.json");
-    let (_, authorization) = harness.run(&[], &[]).await;
-    assert!(authorization.is_some());
+    let (output, authorization) = harness.run(&[], &[]).await;
+    assert!(!output.status.success());
+    assert!(authorization.is_none());
     assert!(!path.exists());
 }

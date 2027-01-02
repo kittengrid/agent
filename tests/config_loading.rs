@@ -28,6 +28,7 @@ async fn run_agent(
     command
         .current_dir(directory.path())
         .env_clear()
+        .env("KITTENGRID_API_KEY", "test-key")
         .args([
             "--no-global-config",
             "--no-auth-file",

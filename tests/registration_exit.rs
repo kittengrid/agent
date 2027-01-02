@@ -25,6 +25,7 @@ async fn run_agent(status: StatusCode) -> (std::process::Output, usize) {
         tokio::process::Command::new(env!("CARGO_BIN_EXE_kittengrid-agent"))
             .current_dir(directory.path())
             .env_clear()
+            .env("KITTENGRID_API_KEY", "test-key")
             .args([
                 "--no-global-config",
                 "--no-auth-file",

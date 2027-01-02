@@ -32,6 +32,7 @@ async fn environment_id_can_be_supplied_by_cli_environment_or_yaml() {
         command
             .current_dir(directory.path())
             .env_clear()
+            .env("KITTENGRID_API_KEY", "test-key")
             .args([
                 "--no-global-config",
                 "--no-auth-file",
